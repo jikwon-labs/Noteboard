@@ -55,9 +55,41 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return image
     }
 
+    /// 열린 노트 창 목록(앞에 있는 창부터)과 "모두 앞으로". 누르면 그 창을 앞으로 가져온다. 열린 창이 없으면 빈 배열.
+    static func openNoteItems(app: AppDelegate) -> [NSMenuItem] {
+        let open = NoteCenter.shared.orderedControllers
+        guard !open.isEmpty else { return [] }
+        var items: [NSMenuItem] = [.sectionHeader(title: "열린 노트")]
+        let key = NSApp.keyWindow
+        for controller in open {
+            let item = NSMenuItem(title: menuTitle(controller.note.displayTitle),
+                                  action: #selector(AppDelegate.focusNote(_:)), keyEquivalent: "")
+            item.target = app
+            item.representedObject = controller
+            item.state = controller.window === key ? .on : .off
+            if controller.isFloating {
+                item.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "항상 위에")?
+                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+            }
+            items.append(item)
+        }
+        let shortcut = Preferences.shared.shortcut(.bringAllToFront)
+        let all = NSMenuItem(title: "노트 창 모두 앞으로", action: #selector(AppDelegate.bringAllToFront(_:)), keyEquivalent: shortcut.key)
+        all.keyEquivalentModifierMask = MainMenu.modifierFlags(shortcut)
+        all.target = app
+        items.append(all)
+        items.append(.separator())
+        return items
+    }
+
+    static func menuTitle(_ title: String) -> String {
+        title.count > 40 ? String(title.prefix(39)) + "…" : title
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let app else { return }
+        for item in Self.openNoteItems(app: app) { menu.addItem(item) }
         let shortcut = Preferences.shared.shortcut(.newNote)
         let newNote = NSMenuItem(title: "새 노트", action: #selector(AppDelegate.newNote(_:)), keyEquivalent: shortcut.key)
         newNote.keyEquivalentModifierMask = MainMenu.modifierFlags(shortcut)

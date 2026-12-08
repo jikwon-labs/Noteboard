@@ -80,6 +80,7 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
     case toggleSidebar
     case togglePreview
     case toggleFloating
+    case bringAllToFront
 
     public var title: String {
         switch self {
@@ -87,7 +88,13 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .toggleSidebar: return "사이드바 열기/닫기"
         case .togglePreview: return "MD 미리보기"
         case .toggleFloating: return "항상 위에 켜기/끄기"
+        case .bringAllToFront: return "노트 창 모두 앞으로 (어디서든)"
         }
+    }
+
+    /// 다른 앱을 쓰는 중에도 눌리는(전역) 단축키인지.
+    public var isGlobal: Bool {
+        self == .newNote || self == .bringAllToFront
     }
 
     public var defaultShortcut: Shortcut {
@@ -96,6 +103,7 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .toggleSidebar: return Shortcut(keyCode: 1, key: "s", command: true, control: true)
         case .togglePreview: return Shortcut(keyCode: 35, key: "p", command: true, shift: true)
         case .toggleFloating: return Shortcut(keyCode: 17, key: "t", command: true, shift: true)
+        case .bringAllToFront: return Shortcut(keyCode: 46, key: "m", option: true, shift: true)
         }
     }
 }

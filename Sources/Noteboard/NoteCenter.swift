@@ -11,6 +11,8 @@ final class NoteCenter {
     private(set) var drawingControllers: [DrawingWindowController] = []
     /// "복사하고 닫기"가 쓰는 클립보드(자가 시험에서는 따로 쓴다).
     var pasteboard: NSPasteboard = .general
+    /// 자체 시험·스냅숏은 화면 밖에서 돌므로 앱을 앞으로 끌어오지 않는다(사용자 키보드 입력을 가로채지 않게).
+    var activatesApp = true
     private var watcher: FolderWatcher!
     private var reloadWork: DispatchWorkItem?
 
@@ -63,6 +65,72 @@ final class NoteCenter {
         return controller
     }
 
+    /// 지금 창에 새 노트 탭을 붙인다(⌘T, 탭 막대의 +). 사이드바·항상 위에 상태는 그 창을 따른다.
+    @discardableResult
+    func newTab(in host: NoteWindowController) -> NoteWindowController {
+        let controller = NoteWindowController(note: NoteDocument(format: Preferences.shared.defaultFormat))
+        controllers.append(controller)
+        let set = host.tabSet ?? NoteTabSet(first: host)
+        host.tabSet = set
+        set.add(controller, select: true)
+        controller.showAndFocus()
+        return controller
+    }
+
+    /// 열린 창(탭 묶음)들. 앞에 있는 창부터.
+    var tabSets: [NoteTabSet] {
+        var seen: [NoteTabSet] = []
+        for c in orderedControllers {
+            if let set = c.tabSet, !seen.contains(where: { $0 === set }) { seen.append(set) }
+        }
+        return seen
+    }
+
+    /// 다른 창의 탭을 전부 이 창으로 모은다.
+    func mergeAllWindows(into host: NoteWindowController) {
+        guard let target = host.tabSet else { return }
+        for set in tabSets where set !== target { target.absorb(set) }
+        host.showAndFocus()
+    }
+
+    /// 열린 노트를 앞에 있는 창부터, 같은 창 안에서는 탭 순서대로.
+    var orderedControllers: [NoteWindowController] {
+        let front = NSApp.orderedWindows
+        func rank(_ c: NoteWindowController) -> Int {
+            let shown = c.tabSet?.selectedController?.window ?? c.window
+            return front.firstIndex { $0 === shown } ?? Int.max
+        }
+        func tabIndex(_ c: NoteWindowController) -> Int {
+            c.tabSet?.controllers.firstIndex { $0 === c } ?? 0
+        }
+        return controllers.enumerated().sorted { l, r in
+            let (a, b) = (rank(l.element), rank(r.element))
+            if a != b { return a < b }
+            let (ta, tb) = (tabIndex(l.element), tabIndex(r.element))
+            return ta != tb ? ta < tb : l.offset < r.offset
+        }.map(\.element)
+    }
+
+    /// 노트 창을 전부 앞으로(전역 단축키, 메뉴바). 다른 앱 뒤에 묻힌 창, 숨은 창, 최소화한 창도 꺼낸다. 겹친 순서는 그대로.
+    func bringAllToFront() {
+        guard !controllers.isEmpty || !drawingControllers.isEmpty else {
+            newNote()
+            return
+        }
+        NSApp.unhide(nil)
+        if activatesApp {
+            NSApp.activate()
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        }
+        // 탭 묶음마다 고른 탭의 창 하나만 낸다.
+        let shown = tabSets.compactMap { $0.selectedController?.window } + drawingControllers.compactMap(\.window)
+        for window in shown.reversed() {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.orderFront(nil)
+        }
+        shown.first?.makeKeyAndOrderFront(nil)
+    }
+
     /// 마우스가 있는 화면 가운데에, 이미 창이 있으면 계단식으로.
     private func place(_ controller: NSWindowController) {
         guard let window = controller.window else { return }
@@ -72,7 +140,8 @@ final class NoteCenter {
         let visible = screen.visibleFrame
         let size = Preferences.shared.savedWindowSize.map { WindowGeometry.clamped($0, to: visible) }
             ?? WindowGeometry.defaultSize(screenFrame: screen.frame)
-        let occupied = (controllers.compactMap { $0.window?.frame.origin }) + drawingControllers.compactMap { $0.window?.frame.origin }
+        let occupied = controllers.compactMap { $0.window?.isVisible == true ? $0.window?.frame.origin : nil }
+            + drawingControllers.compactMap { $0.window?.frame.origin }
         let origin = WindowGeometry.origin(for: size, in: visible, occupied: occupied)
         window.setFrame(NSRect(origin: origin, size: size), display: false)
     }

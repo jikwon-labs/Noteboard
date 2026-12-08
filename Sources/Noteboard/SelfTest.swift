@@ -7,6 +7,7 @@ enum SelfTest {
     static func run(app: AppDelegate) {
         app.setUpForSnapshots()
         let center = NoteCenter.shared
+        center.activatesApp = false
         var failures: [String] = []
         func check(_ ok: Bool, _ what: String) {
             print((ok ? "ok   " : "FAIL ") + what)
@@ -387,6 +388,228 @@ enum SelfTest {
         } else {
             check(false, "따로 있는 PNG 가 목록에 보인다")
         }
+
+        // 19. 탭: ⌘T 는 지금 창에 탭을 붙이고, 화면에는 고른 탭의 창 하나만 보인다.
+        let host = center.newNote()
+        host.editorTextView.insertText("탭 주인", replacementRange: NSRange(location: 0, length: 0))
+        let menuForTabs = MainMenu.build()
+        let allItems = menuForTabs.items.compactMap(\.submenu).flatMap(\.items)
+        let newTabItem = allItems.first { $0.action == #selector(NoteWindowController.newNoteTab(_:)) }
+        check(newTabItem?.keyEquivalent == "t" && newTabItem?.keyEquivalentModifierMask == [.command], "⌘T 메뉴 항목이 새 탭으로 이어진다")
+        let tabCountBefore = center.controllers.count
+        host.newNoteTab(newTabItem)
+        let tab = center.controllers.last!
+        tab.editorTextView.insertText("탭 손님", replacementRange: NSRange(location: 0, length: 0))
+        check(center.controllers.count == tabCountBefore + 1, "새 탭을 열면 노트가 하나 늘어난다")
+        check(host.tabSet != nil && host.tabSet === tab.tabSet && host.tabSet?.count == 2, "새 탭은 지금 창의 탭 묶음에 들어간다")
+        check(tab.window?.isVisible == true && host.window?.isVisible == false, "화면에는 고른 탭(새 탭)의 창만 보인다")
+        check(tab.window?.frame == host.window?.frame, "새 탭은 같은 자리·같은 크기")
+        check(tab.tabStripView.tabs.map(\.title) == ["탭 주인", "탭 손님"] && tab.tabStripView.selected == 1,
+              "탭 막대에 두 제목, 고른 탭은 두 번째: \(tab.tabStripView.tabs.map(\.title))")
+
+        // 탭 막대에서 첫 탭을 누르면 그 노트가 같은 자리에 보이고 다른 탭은 내려간다.
+        tab.window?.setFrame(NSRect(x: 300, y: 300, width: 500, height: 300), display: false)
+        tab.tabStrip(tab.tabStripView, select: 0)
+        check(host.window?.isVisible == true && tab.window?.isVisible == false, "탭을 누르면 그 노트로 바뀐다")
+        check(host.window?.frame == NSRect(x: 300, y: 300, width: 500, height: 300), "바뀐 탭도 같은 자리·같은 크기")
+        host.selectNextNoteTab(nil)
+        check(tab.window?.isVisible == true && host.tabSet?.selectedController === tab, "⌃Tab 으로 다음 탭")
+        tab.selectNextNoteTab(nil)
+        check(host.tabSet?.selectedController === host, "마지막 탭에서 ⌃Tab 하면 첫 탭으로 돈다")
+
+        host.setFloating(!host.isFloating)
+        check(tab.isFloating == host.isFloating, "항상 위에는 탭끼리 같이 바뀐다")
+        // 사이드바는 노트 위에 겹쳐 열리므로(창 크기 그대로) 탭마다 따로다.
+        let sharedFrame = host.window?.frame
+        host.setSidebar(visible: true)
+        check(!tab.isSidebarVisible && host.window?.frame == sharedFrame, "사이드바는 탭마다 따로 열리고 창 크기는 그대로다")
+        host.setSidebar(visible: false)
+
+        // 창이 가장 좁고 탭이 많아도 탭과 + 가 막대 밖(오른쪽 버튼 자리)으로 넘치지 않는다.
+        var extra: [NoteWindowController] = []
+        for n in 0..<4 {
+            let t = center.newTab(in: host)
+            t.editorTextView.insertText("좁은 창 시험 탭 \(n) 제목이 꽤 길다", replacementRange: NSRange(location: 0, length: 0))
+            extra.append(t)
+        }
+        if let shown = host.tabSet?.selectedController, let w = shown.window {
+            let normal = w.frame
+            defer { w.setFrame(normal, display: false) }
+            w.setContentSize(WindowGeometry.minimumSize)
+            w.contentView?.layoutSubtreeIfNeeded()
+            let strip = shown.tabStripView
+            let rects = strip.layoutRects()
+            let edges = rects.tabRects.values.map(\.maxX) + [rects.plusRect?.maxX ?? 0] + rects.chipRects.values.map(\.maxX)
+            // 탭이 다 들어가거나, 너무 좁으면 고른 탭 하나만 보인다. 어느 쪽이든 막대 밖으로는 안 나간다.
+            let fits = rects.tabRects.count == 6 || rects.order == [strip.selected]
+            let tabsOK = fits && edges.allSatisfy { $0 <= strip.bounds.maxX + 0.5 }
+            let overlap = rects.tabRects.values.contains { r in rects.plusRect.map { $0.intersects(r) } ?? false }
+            check(tabsOK && !overlap, "좁은 창에 탭 6개여도 막대 안에 들어간다 (막대 \(Int(strip.bounds.width)), 끝 \(Int(edges.max() ?? 0)))")
+        }
+        for t in extra { t.editorTextView.selectAll(nil); t.editorTextView.insertText("", replacementRange: t.editorTextView.selectedRange()); t.window?.close() }
+        host.tabSet?.select(host)
+
+        // 탭 위를 누르면 제목 표시줄(창 끌기)이 아니라 탭 막대가 마우스를 받는다.
+        if let shown = host.tabSet?.selectedController, let w = shown.window, let frameView = w.contentView?.superview {
+            frameView.layoutSubtreeIfNeeded()
+            let strip = shown.tabStripView
+            if let first = strip.layoutRects().tabRects[0] {
+                let inWindow = strip.convert(NSPoint(x: first.midX, y: first.midY), to: nil)
+                let hitView = frameView.hitTest(frameView.convert(inWindow, from: nil))
+                check(strip is NSControl && strip.responds(to: NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")),
+                      "탭 막대는 제목 표시줄 창 끌기에서 빠지는 컨트롤이다")
+                check(hitView === strip, "탭을 누르면 탭 막대가 마우스를 받는다 (받은 것: \(hitView.map { String(describing: type(of: $0)) } ?? "없음"))")
+            }
+        }
+
+        // 실제 마우스 흐름(누르기 → 끌기 → 떼기)으로 고르지 않은 탭을 끌면 순서가 바뀌고 창은 제자리다.
+        if let set = host.tabSet, let shown = set.selectedController, let w = shown.window,
+           let rects = Optional(shown.tabStripView.layoutRects()), let r0 = rects.tabRects[0], let r1 = rects.tabRects[1] {
+            let strip = shown.tabStripView
+            let frameBefore = w.frame
+            let other = set.controllers[1]
+            func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+                let p = strip.convert(NSPoint(x: x, y: y), to: nil)
+                return NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            NSApp.postEvent(event(.leftMouseDragged, r1.midX - 10, r1.midY), atStart: false)
+            NSApp.postEvent(event(.leftMouseDragged, r0.minX + 2, r1.midY), atStart: false)
+            NSApp.postEvent(event(.leftMouseUp, r0.minX + 2, r1.midY), atStart: false)
+            w.sendEvent(event(.leftMouseDown, r1.midX, r1.midY))
+            check(set.controllers.first === other, "끌어서 놓으면 탭 순서가 바뀐다 (r0 \(r0), r1 \(r1), 막대 \(strip.bounds.width), 순서 \(set.controllers.map(\.note.displayTitle)))")
+            check(set.selectedController === other && other.window?.frame == frameBefore, "놓은 탭이 골라지고 창은 제자리다")
+            // 같은 끌기에서 왼쪽으로 넘겼다가 다시 오른쪽으로 돌아오면 원래 순서.
+            if let w2 = other.window, let rr = Optional(other.tabStripView.layoutRects()), let a0 = rr.tabRects[0], let a1 = rr.tabRects[1] {
+                let s2 = other.tabStripView
+                func ev(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+                    let p = s2.convert(NSPoint(x: x, y: a0.midY), to: nil)
+                    return NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: w2.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                let order = set.controllers.map(\.note.displayTitle)
+                NSApp.postEvent(ev(.leftMouseDragged, a0.midX + 10), atStart: false)
+                NSApp.postEvent(ev(.leftMouseDragged, a1.maxX - 2), atStart: false)
+                NSApp.postEvent(ev(.leftMouseDragged, a0.minX + 2), atStart: false)
+                NSApp.postEvent(ev(.leftMouseUp, a0.minX + 2), atStart: false)
+                w2.sendEvent(ev(.leftMouseDown, a0.midX))
+                check(set.controllers.map(\.note.displayTitle) == order, "오른쪽으로 끌었다가 다시 왼쪽으로 돌아오면 원래 순서: \(set.controllers.map(\.note.displayTitle))")
+            }
+            set.move(other, to: 1)
+            set.select(set.controllers[0])
+        }
+
+        // 끌어서 묶음에 넣고 빼기(실제 마우스 흐름).
+        if let set = host.tabSet {
+            set.select(host)
+            let g = set.addToNewGroup(host)
+            set.rename(g, to: "끌기")
+            func drag(in c: NoteWindowController, index: Int, to x: (TabStripView.Layout) -> CGFloat) {
+                guard let w = c.window else { return }
+                let strip = c.tabStripView
+                strip.layoutSubtreeIfNeeded()
+                let layout = strip.layoutRects()
+                guard let r = layout.tabRects[index] else { check(false, "끌 탭 자리를 찾는다"); return }
+                let target = x(layout)
+                func ev(_ type: NSEvent.EventType, _ px: CGFloat) -> NSEvent {
+                    let p = strip.convert(NSPoint(x: px, y: r.midY), to: nil)
+                    return NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                let steps = 6
+                for n in 1...steps { NSApp.postEvent(ev(.leftMouseDragged, r.midX + (target - r.midX) * CGFloat(n) / CGFloat(steps)), atStart: false) }
+                NSApp.postEvent(ev(.leftMouseUp, target), atStart: false)
+                w.sendEvent(ev(.leftMouseDown, r.midX))
+            }
+            // 손님 탭을 왼쪽 묶음(이름표 + 주인 탭) 위로 반쯤 끌어다 놓으면 묶음에 들어간다.
+            drag(in: host, index: 1) { l in (l.tabRects[1]?.midX ?? 0) - (l.tabRects[1]?.width ?? 0) * 0.6 }
+            check(set.group(of: tab) == g, "탭을 묶음 위로 끌어다 놓으면 묶음에 들어간다 (\(set.strip.groups.count)개 묶음, 순서 \(set.controllers.map(\.note.displayTitle)))")
+            // 다시 막대 오른쪽 끝으로 끌어다 놓으면 묶음에서 빠진다.
+            if let index = set.controllers.firstIndex(where: { $0 === tab }), let shown = set.selectedController {
+                drag(in: shown, index: index) { l in (l.plusRect?.minX ?? 300) - 4 }
+            }
+            check(set.group(of: tab) == nil, "묶음 밖으로 끌어다 놓으면 묶음에서 빠진다")
+            set.ungroup(g)
+            if set.controllers.first !== host { set.move(host, to: 0) }
+            set.select(host)
+        }
+
+        // 끌어서 순서 바꾸기(탭 막대가 부르는 동작).
+        host.tabStrip(host.tabStripView, move: 0, to: 1)
+        check(host.tabSet?.controllers.first === tab, "탭 순서를 바꿀 수 있다")
+        host.tabStrip(host.tabStripView, move: 1, to: 0)
+
+        let separate = center.newNote()
+        separate.editorTextView.insertText("따로 뜬 창", replacementRange: NSRange(location: 0, length: 0))
+        check(separate.tabSet?.count == 1 && separate.tabSet !== host.tabSet, "새 노트(⌥⇧N)는 탭이 아니라 따로 뜬 창이다")
+
+        // 20. 오른쪽 클릭 메뉴와 묶음.
+        let tabMenu = host.tabStrip(host.tabStripView, menuForTab: 1)
+        let titles = tabMenu?.items.map(\.title) ?? []
+        check(["새 묶음에 추가", "새 창으로 옮기기", "다른 탭 닫기"].allSatisfy(titles.contains), "탭 오른쪽 클릭 메뉴: \(titles)")
+        if let set = host.tabSet {
+            set.select(tab)
+            let g = set.addToNewGroup(tab)
+            set.rename(g, to: "배포")
+            check(host.tabStripView.groups[g]?.name == "배포" && host.tabStripView.tabs[1].group == g, "새 묶음에 넣고 이름을 붙인다")
+            let groupMenu = host.tabStrip(host.tabStripView, menuForGroup: g)?.items.map(\.title) ?? []
+            check(groupMenu.contains("접기") && groupMenu.contains("묶음 풀기"), "묶음 이름표 오른쪽 클릭 메뉴: \(groupMenu)")
+            host.tabStrip(host.tabStripView, toggleGroup: g)
+            check(set.strip.groups[g]?.collapsed == true && set.selectedController === host && host.window?.isVisible == true && tab.window?.isVisible == false,
+                  "묶음을 접으면 고른 탭이 묶음 밖으로 옮겨 가고 그 노트가 보인다")
+            check(host.tabStripView.layoutRects().order == [0], "접힌 묶음의 탭은 막대에서 빠진다")
+            set.select(tab)
+            check(set.strip.groups[g]?.collapsed == false && tab.window?.isVisible == true, "접힌 묶음의 탭을 고르면 펴진다")
+            set.ungroup(g)
+            check(set.strip.groups.isEmpty, "묶음 풀기")
+        }
+
+        // 21. 메뉴바의 열린 노트 목록: 숨은 탭까지 다 있고, 고르면 그 탭이 앞에 온다.
+        let openItems = StatusItemController.openNoteItems(app: app)
+        let listed = openItems.filter { $0.action == #selector(AppDelegate.focusNote(_:)) }
+        check(Set(listed.map(\.title)) == Set(center.controllers.map(\.note.displayTitle)) && listed.count == center.controllers.count,
+              "메뉴바 목록에 열린 노트가 다 있다: \(listed.map(\.title))")
+        check(openItems.contains { $0.action == #selector(AppDelegate.bringAllToFront(_:)) && $0.keyEquivalent == "m" && $0.keyEquivalentModifierMask == [.option, .shift] },
+              "메뉴바 목록에 ⌥⇧M 노트 창 모두 앞으로가 있다")
+        if let hostItem = listed.first(where: { ($0.representedObject as AnyObject?) === host }) {
+            check(host.tabSet?.selectedController === tab, "고르기 전에는 손님 탭이 보인다")
+            app.focusNote(hostItem)
+            check(host.tabSet?.selectedController === host && host.window?.isVisible == true && tab.window?.isVisible == false,
+                  "목록에서 숨은 탭을 고르면 그 탭이 앞에 온다")
+        } else {
+            check(false, "메뉴바 목록에서 탭 주인 노트를 찾는다")
+        }
+
+        // 22. 모두 앞으로: 핀을 끄고 숨겨진 창도 다시 보인다. 탭 묶음은 고른 탭 하나만.
+        separate.setFloating(false)
+        separate.window?.orderOut(nil)
+        center.bringAllToFront()
+        check(separate.window?.isVisible == true, "모두 앞으로 하면 숨었던 창이 다시 보인다")
+        check(host.window?.isVisible == true && tab.window?.isVisible == false, "모두 앞으로 해도 숨은 탭은 그대로 숨어 있다")
+
+        // 23. 새 창으로 옮기기, 모든 창 합치기.
+        host.tabSet?.detach(tab)
+        check(tab.tabSet !== host.tabSet && tab.tabSet?.count == 1 && host.tabSet?.count == 1, "탭을 새 창으로 옮긴다")
+        check(tab.window?.isVisible == true && host.window?.isVisible == true, "옮긴 뒤에는 두 창 다 보인다")
+        host.mergeAllNoteWindows(nil)
+        let merged = center.controllers.allSatisfy { $0.tabSet === host.tabSet }
+        let visibleCount = center.controllers.filter { $0.window?.isVisible == true }.count
+        check(merged && host.tabSet?.count == center.controllers.count, "모든 창을 탭으로 합친다 (\(host.tabSet?.count ?? 0)/\(center.controllers.count))")
+        check(visibleCount == 1, "합친 뒤에는 창 하나만 보인다 (\(visibleCount))")
+
+        // 24. 고른 탭을 닫으면 옆 탭이 같은 자리에 보이고, 그 노트만 닫힌다.
+        host.tabSet?.select(tab)
+        let closingFrame = tab.window?.frame
+        tab.window?.close()
+        let shownAfter = host.tabSet?.selectedController
+        check(!center.controllers.contains { $0 === tab } && shownAfter?.window?.isVisible == true && shownAfter?.window?.frame == closingFrame,
+              "고른 탭을 닫으면 옆 탭이 같은 자리에 보인다")
+        for c in center.controllers where c !== b {
+            c.editorTextView.selectAll(nil)
+            c.editorTextView.insertText("", replacementRange: c.editorTextView.selectedRange())
+        }
+        for c in center.controllers { c.window?.close() }
+        check(center.controllers.isEmpty, "탭을 다 닫으면 남는 창이 없다")
 
         print(failures.isEmpty ? "SELFTEST PASSED" : "SELFTEST FAILED (\(failures.count))")
         exit(failures.isEmpty ? 0 : 1)

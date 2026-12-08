@@ -7,6 +7,7 @@ enum Snapshots {
     static func run(outputDirectory: URL, app: AppDelegate) {
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         app.setUpForSnapshots()
+        NoteCenter.shared.activatesApp = false
         seedLibrary()
         NoteCenter.shared.reload()
 
@@ -37,6 +38,58 @@ enum Snapshots {
         preview.editorTextView.insertText(sampleMarkdown, replacementRange: NSRange(location: 0, length: 0))
         preview.toggleNotePreview(nil)
         shots.append(("3-preview", preview.window!))
+
+        let tabs = NoteCenter.shared.newNote()
+        if let api = NoteCenter.shared.summaries.first(where: { $0.title == "릴리즈 체크리스트" }) {
+            NoteCenter.shared.open(api, from: tabs)
+        }
+        let second = NoteCenter.shared.newTab(in: tabs)
+        second.editorTextView.insertText(samplePlain, replacementRange: NSRange(location: 0, length: 0))
+        shots.append(("6-tabs", second.window!))
+
+        let grouped = NoteCenter.shared.newNote()
+        grouped.editorTextView.insertText(sampleMarkdown, replacementRange: NSRange(location: 0, length: 0))
+        let groupedSecond = NoteCenter.shared.newTab(in: grouped)
+        groupedSecond.editorTextView.insertText("# API 메모\n", replacementRange: NSRange(location: 0, length: 0))
+        let groupedThird = NoteCenter.shared.newTab(in: grouped)
+        groupedThird.editorTextView.insertText("장보기", replacementRange: NSRange(location: 0, length: 0))
+        if let set = grouped.tabSet {
+            let g = set.addToNewGroup(grouped)
+            set.addToGroup(groupedSecond, g)
+            set.rename(g, to: "배포")
+            set.setColor(g, 3)
+            set.select(grouped)
+        }
+        shots.append(("6-tabs-group", grouped.window!))
+
+        let dragged = NoteCenter.shared.newNote()
+        dragged.editorTextView.insertText("릴리즈 체크리스트", replacementRange: NSRange(location: 0, length: 0))
+        let draggedSecond = NoteCenter.shared.newTab(in: dragged)
+        draggedSecond.editorTextView.insertText("API 메모 정리", replacementRange: NSRange(location: 0, length: 0))
+        let draggedThird = NoteCenter.shared.newTab(in: dragged)
+        draggedThird.editorTextView.insertText("장보기 목록", replacementRange: NSRange(location: 0, length: 0))
+        if let set = dragged.tabSet {
+            let g = set.addToNewGroup(dragged)
+            set.addToGroup(draggedSecond, g)
+            set.rename(g, to: "배포")
+            set.setColor(g, 4)
+            set.select(draggedThird)
+        }
+        draggedThird.tabStripView.layoutSubtreeIfNeeded()
+        // 셋째 탭(고른 탭)을 둘째 탭 위로 반쯤 끌고 있는 모습.
+        let w1 = draggedThird.tabStripView.layoutRects().tabRects[1]?.width ?? 80
+        draggedThird.tabStripView.previewDrag(2, offset: -w1 * 0.9)
+        shots.append(("6-tabs-dragging", draggedThird.window!))
+
+        // 묶음 이름·색 팝오버의 안쪽(팝오버 대신 비슷한 바탕의 창에 얹어 그린다).
+        let editor = GroupEditorController(name: "배포", color: 1)
+        let editorView = editor.view
+        let editorWindow = NSWindow(contentRect: NSRect(origin: .zero, size: editor.preferredContentSize),
+                                    styleMask: [.borderless], backing: .buffered, defer: false)
+        editorWindow.appearance = NSAppearance(named: .darkAqua)
+        editorWindow.backgroundColor = NSColor(white: 0.17, alpha: 1)
+        editorWindow.contentView = editorView
+        shots.append(("8-group-editor", editorWindow))
 
         let settings = SettingsWindowController(app: app)
         shots.append(("7-settings", settings.window!))

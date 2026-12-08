@@ -2,7 +2,8 @@ import AppKit
 import NoteboardCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let hotKey = GlobalHotKey()
+    let hotKey = GlobalHotKey(id: 1)
+    let bringAllHotKey = GlobalHotKey(id: 2)
     private(set) var updater: UpdaterController!
     private var statusItem: StatusItemController!
     private var settings: SettingsWindowController?
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = StatusItemController(app: self)
 
         hotKey.onPress = { NoteCenter.shared.newNote() }
+        bringAllHotKey.onPress = { NoteCenter.shared.bringAllToFront() }
         registerHotKey()
         observers.append(NotificationCenter.default.addObserver(forName: .shortcutsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.registerHotKey()
@@ -49,11 +51,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater = UpdaterController()
     }
 
-    func registerHotKey() {
-        let shortcut = Preferences.shared.shortcut(.newNote)
-        if !hotKey.register(shortcut) {
-            NSLog("noteboard: 전역 단축키 \(shortcut.display) 등록 실패(다른 앱이 쓰는 중)")
+    func globalHotKey(for action: ShortcutAction) -> GlobalHotKey? {
+        switch action {
+        case .newNote: return hotKey
+        case .bringAllToFront: return bringAllHotKey
+        default: return nil
         }
+    }
+
+    func registerHotKey() {
+        for action in ShortcutAction.allCases where action.isGlobal {
+            let shortcut = Preferences.shared.shortcut(action)
+            if globalHotKey(for: action)?.register(shortcut) == false {
+                NSLog("noteboard: 전역 단축키 \(shortcut.display) 등록 실패(다른 앱이 쓰는 중)")
+            }
+        }
+    }
+
+    func unregisterHotKeys() {
+        hotKey.unregister()
+        bringAllHotKey.unregister()
     }
 
     private func launchedAsLoginItem() -> Bool {
@@ -104,6 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func quickOpen(_ sender: Any?) {
         QuickOpenPanel.shared.show(mode: .open)
+    }
+
+    @objc func bringAllToFront(_ sender: Any?) {
+        NoteCenter.shared.bringAllToFront()
+    }
+
+    /// 메뉴바의 열린 노트 목록에서 고른 창을 앞으로.
+    @objc func focusNote(_ sender: NSMenuItem) {
+        guard let controller = sender.representedObject as? NoteWindowController else { return }
+        if controller.window?.isMiniaturized == true { controller.window?.deminiaturize(nil) }
+        controller.showAndFocus()
     }
 
     @objc func showNoteList(_ sender: Any?) {

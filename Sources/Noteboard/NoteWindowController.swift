@@ -17,7 +17,7 @@ final class NoteWindow: NSWindow {
 }
 
 /// 노트 창 하나: 제목 표시줄 버튼, 사이드바, 편집기(줄 번호), 미리보기.
-final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
+final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, TabStripViewDelegate {
     private(set) var note: NoteDocument
 
     private let sidebar: SidebarView
@@ -54,6 +54,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var formatButton: NSButton!
     private var previewButton: NSButton!
     private var pinButton: NSButton!
+    private let tabStrip = TabStripView()
+    private var tabStripHeight: NSLayoutConstraint!
+    private var tabStripLeading: NSLayoutConstraint!
+    /// 탭 막대 왼쪽 여백(신호등 + 사이드바 버튼).
+    private static let tabStripInset: CGFloat = 106
+    private var groupPopover: NSPopover?
+    /// 이 노트가 들어 있는 창의 탭 묶음. 탭이 하나여도 있다. 창이 닫히면 nil.
+    var tabSet: NoteTabSet?
 
     init(note: NoteDocument) {
         self.note = note
@@ -67,7 +75,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.minSize = WindowGeometry.minimumSize
+        // 탭은 macOS 기본 탭(아래 줄 막대) 대신 제목 자리에 직접 그린다(TabStripView, NoteTabSet).
         window.tabbingMode = .disallowed
+        window.titleVisibility = .hidden
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
         // TextKit 1 로 직접 쌓는다(줄 번호 계산이 줄 조각 단위라서).
@@ -87,6 +97,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         super.init(window: window)
         window.delegate = self
         sidebar.controller = self
+        tabSet = NoteTabSet(first: self)
 
         buildEditor(storage: storage)
         buildLayout(in: window)
@@ -176,6 +187,22 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         editorContainer.addSubview(scrollView)
 
+        // 탭 막대: 제목 표시줄 한 줄, 왼쪽 신호등·사이드바 버튼과 오른쪽 버튼 사이.
+        tabStrip.delegate = self
+        tabStrip.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(tabStrip)
+        tabStripHeight = tabStrip.heightAnchor.constraint(equalToConstant: 28)
+        tabStripLeading = tabStrip.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.tabStripInset)
+        // 창이 좁은데 사이드바까지 열리면 왼쪽 여백보다 막대 폭(0 이상)을 지킨다.
+        tabStripLeading.priority = .defaultHigh
+        tabStrip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        NSLayoutConstraint.activate([
+            tabStrip.topAnchor.constraint(equalTo: root.topAnchor),
+            tabStripHeight,
+            tabStripLeading,
+            tabStrip.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -134),
+        ])
+
         sidebarLeading = sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: -WindowGeometry.sidebarWidth)
         editorTrailingToRoot = editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor)
         NSLayoutConstraint.activate([
@@ -249,6 +276,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         window.addTitlebarAccessoryViewController(accessory([sidebarButton], attribute: .leading, width: 30))
         window.addTitlebarAccessoryViewController(accessory([formatButton, previewButton, drawingButton, pinButton], attribute: .trailing, width: 126))
+        let barHeight = window.frame.height - window.contentLayoutRect.height
+        if barHeight > 0 { tabStripHeight.constant = barHeight }
     }
 
     // MARK: - 노트 내용
@@ -284,7 +313,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func updateTitle() {
-        window?.title = note.displayTitle
+        let title = note.displayTitle
+        guard window?.title != title || tabStrip.tabs.isEmpty else { return }
+        window?.title = title
+        if let tabSet { tabSet.refresh() } else { refreshTabStrip() }
     }
 
     private func updateButtons() {
@@ -564,10 +596,219 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func showAndFocus() {
         guard let window else { return }
-        NSApp.activate()
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        tabSet?.select(self)
+        if NoteCenter.shared.activatesApp {
+            NSApp.activate()
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        if !isPreviewing { window.makeFirstResponder(textView) }
+        focusEditor()
+    }
+
+    func focusEditor() {
+        if !isPreviewing { window?.makeFirstResponder(textView) }
+    }
+
+    // MARK: - 탭
+
+    /// 같은 창에 탭으로 묶인 다른 노트들.
+    var tabSiblings: [NoteWindowController] {
+        tabSet?.controllers.filter { $0 !== self } ?? []
+    }
+
+    /// 탭으로 들어갈 때 그 창의 항상 위에 상태를 따른다(한 창이므로). 사이드바는 노트 위에 겹쳐 열리므로 탭마다 따로다.
+    func matchWindowState(of host: NoteWindowController) {
+        applyFloating(host.isFloating)
+    }
+
+    func refreshTabStrip() {
+        if let model = tabSet?.stripModel() {
+            tabStrip.tabs = model.tabs
+            tabStrip.groups = model.groups
+            tabStrip.selected = model.selected
+        } else {
+            tabStrip.tabs = [.init(title: note.displayTitle)]
+            tabStrip.groups = [:]
+            tabStrip.selected = 0
+        }
+        tabStrip.setAccessibilityLabel(note.displayTitle)
+    }
+
+    var tabStripView: TabStripView { tabStrip }
+
+    /// ⌘T, 탭 막대의 +.
+    @objc func newNoteTab(_ sender: Any?) {
+        NoteCenter.shared.newTab(in: self)
+    }
+
+    @objc func selectNextNoteTab(_ sender: Any?) { tabSet?.selectNeighbor(1) }
+    @objc func selectPreviousNoteTab(_ sender: Any?) { tabSet?.selectNeighbor(-1) }
+
+    @objc func moveNoteTabToNewWindow(_ sender: Any?) {
+        let target = (sender as? NSMenuItem)?.representedObject as? NoteWindowController ?? self
+        target.tabSet?.detach(target)
+    }
+
+    @objc func mergeAllNoteWindows(_ sender: Any?) {
+        NoteCenter.shared.mergeAllWindows(into: self)
+    }
+
+    private func tab(at index: Int) -> NoteWindowController? {
+        guard let list = tabSet?.controllers, list.indices.contains(index) else { return nil }
+        return list[index]
+    }
+
+    // 탭 막대에서 들어오는 동작
+    func tabStrip(_ strip: TabStripView, select index: Int) {
+        if let c = tab(at: index) { tabSet?.select(c) }
+    }
+
+    func tabStrip(_ strip: TabStripView, close index: Int) {
+        tab(at: index)?.window?.close()
+    }
+
+    func tabStripNewTab(_ strip: TabStripView) {
+        newNoteTab(nil)
+    }
+
+    func tabStrip(_ strip: TabStripView, move index: Int, to target: Int) {
+        if let c = tab(at: index) { tabSet?.move(c, to: target) }
+    }
+
+    func tabStrip(_ strip: TabStripView, assign index: Int, toGroup group: Int?) {
+        if let c = tab(at: index) { tabSet?.assign(c, to: group) }
+    }
+
+    func tabStrip(_ strip: TabStripView, toggleGroup group: Int) {
+        tabSet?.toggleCollapsed(group)
+    }
+
+    func tabStrip(_ strip: TabStripView, menuForTab index: Int) -> NSMenu? {
+        guard let set = tabSet, let c = tab(at: index) else { return nil }
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, _ object: Any? = c, enabled: Bool = true) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = object
+            item.isEnabled = enabled
+            return item
+        }
+        menu.autoenablesItems = false
+        _ = add("새 탭", #selector(newNoteTab(_:)))
+        menu.addItem(.separator())
+        let current = set.group(of: c)
+        let others = set.strip.groups.keys.filter { $0 != current }.sorted()
+        if others.isEmpty {
+            _ = add("새 묶음에 추가", #selector(addTabToNewGroup(_:)))
+        } else {
+            let parent = menu.addItem(withTitle: "묶음에 추가", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            let fresh = sub.addItem(withTitle: "새 묶음", action: #selector(addTabToNewGroup(_:)), keyEquivalent: "")
+            fresh.target = self
+            fresh.representedObject = c
+            sub.addItem(.separator())
+            for g in others {
+                guard let info = set.strip.groups[g] else { continue }
+                let item = sub.addItem(withTitle: info.name.isEmpty ? "이름 없는 묶음" : info.name,
+                                       action: #selector(addTabToGroup(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = (c, g)
+                item.image = Self.colorDot(info.color)
+            }
+            menu.setSubmenu(sub, for: parent)
+        }
+        if current != nil { _ = add("묶음에서 빼기", #selector(removeTabFromGroup(_:))) }
+        menu.addItem(.separator())
+        _ = add("새 창으로 옮기기", #selector(moveNoteTabToNewWindow(_:)), enabled: set.count > 1)
+        menu.addItem(.separator())
+        _ = add("탭 닫기", #selector(closeTab(_:)))
+        _ = add("다른 탭 닫기", #selector(closeOtherTabs(_:)), enabled: set.count > 1)
+        let right = set.controllers.firstIndex { $0 === c }.map { $0 < set.count - 1 } ?? false
+        _ = add("오른쪽 탭 닫기", #selector(closeTabsToRight(_:)), enabled: right)
+        return menu
+    }
+
+    func tabStrip(_ strip: TabStripView, menuForGroup group: Int) -> NSMenu? {
+        guard let info = tabSet?.strip.groups[group] else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (title, action) in [("이름·색 바꾸기…", #selector(editGroupItem(_:))),
+                                (info.collapsed ? "펴기" : "접기", #selector(toggleGroupItem(_:))),
+                                ("묶음 풀기", #selector(ungroupItem(_:))),
+                                ("묶음 닫기", #selector(closeGroupItem(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = group
+        }
+        menu.insertItem(.separator(), at: 2)
+        return menu
+    }
+
+    static func colorDot(_ color: Int) -> NSImage {
+        NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            TabStripView.groupColor(color).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            return true
+        }
+    }
+
+    @objc private func addTabToNewGroup(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? NoteWindowController, let set = tabSet else { return }
+        let g = set.addToNewGroup(c)
+        editGroup(g)
+    }
+
+    @objc private func addTabToGroup(_ sender: NSMenuItem) {
+        guard let (c, g) = sender.representedObject as? (NoteWindowController, Int) else { return }
+        tabSet?.addToGroup(c, g)
+    }
+
+    @objc private func removeTabFromGroup(_ sender: NSMenuItem) {
+        if let c = sender.representedObject as? NoteWindowController { tabSet?.removeFromGroup(c) }
+    }
+
+    @objc private func closeTab(_ sender: NSMenuItem) {
+        (sender.representedObject as? NoteWindowController)?.window?.close()
+    }
+
+    @objc private func closeOtherTabs(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? NoteWindowController, let set = tabSet else { return }
+        set.select(c)
+        for other in set.controllers where other !== c { other.window?.close() }
+    }
+
+    @objc private func closeTabsToRight(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? NoteWindowController, let set = tabSet,
+              let index = set.controllers.firstIndex(where: { $0 === c }) else { return }
+        for other in set.controllers[(index + 1)...] { other.window?.close() }
+    }
+
+    @objc private func editGroupItem(_ sender: NSMenuItem) { editGroup(sender.tag) }
+    @objc private func toggleGroupItem(_ sender: NSMenuItem) { tabSet?.toggleCollapsed(sender.tag) }
+    @objc private func ungroupItem(_ sender: NSMenuItem) { tabSet?.ungroup(sender.tag) }
+
+    @objc private func closeGroupItem(_ sender: NSMenuItem) {
+        guard let set = tabSet else { return }
+        for c in set.controllers(in: sender.tag) { c.window?.close() }
+    }
+
+    /// 묶음 이름표 아래에 이름·색 팝오버를 띄운다.
+    func editGroup(_ group: Int) {
+        guard let set = tabSet, let info = set.strip.groups[group] else { return }
+        tabStrip.layoutSubtreeIfNeeded()
+        let editor = GroupEditorController(name: info.name, color: info.color)
+        editor.onRename = { [weak set] name in set?.rename(group, to: name) }
+        editor.onColor = { [weak set] color in set?.setColor(group, color) }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.appearance = NSAppearance(named: .darkAqua)
+        editor.onDone = { [weak popover] in popover?.close() }
+        groupPopover = popover
+        let anchor = tabStrip.chipRect(for: group) ?? tabStrip.bounds
+        guard window?.isVisible == true else { return }
+        popover.show(relativeTo: anchor, of: tabStrip, preferredEdge: .maxY)
     }
 
     func setSidebar(visible: Bool, focusSearch: Bool = false) {
@@ -578,8 +819,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         isSidebarVisible = visible
         updateButtons()
-        // 창 가운데 제목이 사이드바 경계에 걸리므로 사이드바가 열려 있는 동안은 숨긴다.
-        window.titleVisibility = visible ? .hidden : .visible
+        // 사이드바가 제목 표시줄 왼쪽까지 덮으므로, 열려 있는 동안 탭 막대는 사이드바 오른쪽에서 시작한다.
+        tabStripLeading.constant = visible ? WindowGeometry.sidebarWidth + 8 : Self.tabStripInset
         if visible {
             sidebar.isHidden = false
             sidebar.reload()
@@ -669,7 +910,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return view
     }
 
+    /// 항상 위에. 탭으로 묶인 노트는 한 창이므로 같이 바꾼다.
     func setFloating(_ on: Bool) {
+        applyFloating(on)
+        for sibling in tabSiblings { sibling.applyFloating(on) }
+    }
+
+    private func applyFloating(_ on: Bool) {
         isFloating = on
         window?.level = on ? .floating : .normal
         if pinButton != nil { updateButtons() }
@@ -746,6 +993,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             item.state = isFloating ? .on : .off
         case #selector(toggleDrawingPanel(_:)):
             item.state = isDrawingVisible ? .on : .off
+        case #selector(selectNextNoteTab(_:)), #selector(selectPreviousNoteTab(_:)), #selector(moveNoteTabToNewWindow(_:)):
+            return (tabSet?.count ?? 1) > 1
+        case #selector(mergeAllNoteWindows(_:)):
+            return NoteCenter.shared.tabSets.count > 1
         case #selector(toggleNoteFormat(_:)):
             item.title = note.format == .markdown ? "일반 텍스트로 바꾸기" : "마크다운으로 바꾸기"
         default:
@@ -761,12 +1012,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         Preferences.shared.savedWindowSize = window.frame.size
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        tabStrip.isKey = true
+    }
+
     func windowDidResignKey(_ notification: Notification) {
+        tabStrip.isKey = false
         if note.isDirty { saveNow() }
     }
 
     func windowWillClose(_ notification: Notification) {
         stopWatchingOutsideClicks()
+        groupPopover?.close()
+        tabSet?.remove(self)
         NoteCenter.shared.windowWillClose(self)
     }
 

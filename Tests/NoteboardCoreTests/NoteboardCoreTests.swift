@@ -210,6 +210,8 @@ final class ShortcutTests: XCTestCase {
     func testDisplay() {
         XCTAssertEqual(ShortcutAction.newNote.defaultShortcut.display, "⌥⇧N")
         XCTAssertEqual(ShortcutAction.toggleSidebar.defaultShortcut.display, "⌃⌘S")
+        XCTAssertEqual(ShortcutAction.bringAllToFront.defaultShortcut.display, "⌥⇧M")
+        XCTAssertEqual(ShortcutAction.allCases.filter(\.isGlobal), [.newNote, .bringAllToFront])
         XCTAssertEqual(Shortcut(keyCode: 49, key: " ", command: true).display, "⌘Space")
         XCTAssertFalse(Shortcut(keyCode: 45, key: "n", shift: true).hasRequiredModifier)
         let defaults = Set(ShortcutAction.allCases.map(\.defaultShortcut))
@@ -481,5 +483,189 @@ final class AttachedDrawingTests: XCTestCase {
         let dest = folder.appendingPathComponent("moved")
         _ = try lib.moveAll(to: dest)
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dest.path)), ["노트.md", "노트.png"])
+    }
+}
+
+final class TabStripTests: XCTestCase {
+    func make(_ ids: [String]) -> TabStrip<String> {
+        var s = TabStrip(ids[0])
+        for id in ids.dropFirst() { s.append(id) }
+        return s
+    }
+
+    func testAppendSelectsAndGoesToEnd() {
+        let s = make(["a", "b", "c"])
+        XCTAssertEqual(s.tabs, ["a", "b", "c"])
+        XCTAssertEqual(s.selected, "c")
+    }
+
+    func testRemoveSelectedPicksRightThenLeft() {
+        var s = make(["a", "b", "c"])
+        s.select("b")
+        XCTAssertEqual(s.remove("b"), "c")
+        XCTAssertEqual(s.remove("c"), "a")
+        XCTAssertNil(s.remove("a"))
+    }
+
+    func testRemoveOtherKeepsSelection() {
+        var s = make(["a", "b", "c"])
+        s.select("a")
+        XCTAssertEqual(s.remove("c"), "a")
+        XCTAssertEqual(s.tabs, ["a", "b"])
+    }
+
+    func testNeighborWraps() {
+        var s = make(["a", "b", "c"])
+        s.select("c")
+        XCTAssertEqual(s.neighbor(1), "a")
+        XCTAssertEqual(s.neighbor(-1), "b")
+    }
+
+    func testMoveReorders() {
+        var s = make(["a", "b", "c"])
+        s.move("c", to: 0)
+        XCTAssertEqual(s.tabs, ["c", "a", "b"])
+    }
+
+    func testNewGroupAndMoveIntoGroupJoins() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        XCTAssertEqual(s.tabs(in: g), ["a", "b"])
+        // d 를 a 와 b 사이로 옮기면 묶음에 들어간다.
+        s.move("d", to: 1)
+        XCTAssertEqual(s.tabs, ["a", "d", "b", "c"])
+        XCTAssertEqual(s.group(of: "d"), g)
+        // 묶음 밖 끝으로 옮기면 빠진다.
+        s.move("d", to: 3)
+        XCTAssertNil(s.group(of: "d"))
+        XCTAssertEqual(s.tabs(in: g), ["a", "b"])
+    }
+
+    func testAddToGroupMovesTabNextToGroup() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("d", g)
+        XCTAssertEqual(s.tabs, ["a", "d", "b", "c"])
+    }
+
+    func testRemoveFromGroupPlacesAfterGroup() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        s.addToGroup("c", g)
+        s.removeFromGroup("a")
+        XCTAssertEqual(s.tabs, ["b", "c", "a", "d"])
+        XCTAssertNil(s.group(of: "a"))
+        XCTAssertEqual(s.tabs(in: g), ["b", "c"])
+    }
+
+    func testNewGroupInsideAnotherGroupSplitsOut() {
+        var s = make(["a", "b", "c"])
+        let g1 = s.addToNewGroup("a")
+        s.addToGroup("b", g1)
+        s.addToGroup("c", g1)
+        let g2 = s.addToNewGroup("b")
+        XCTAssertEqual(s.tabs, ["a", "c", "b"])
+        XCTAssertEqual(s.tabs(in: g1), ["a", "c"])
+        XCTAssertEqual(s.tabs(in: g2), ["b"])
+        XCTAssertNotEqual(s.groups[g1]?.color, s.groups[g2]?.color, "새 묶음은 안 쓴 색")
+    }
+
+    func testEmptyGroupDisappears() {
+        var s = make(["a", "b"])
+        let g = s.addToNewGroup("a")
+        s.removeFromGroup("a")
+        XCTAssertNil(s.groups[g])
+        let g2 = s.addToNewGroup("b")
+        s.remove("b")
+        XCTAssertNil(s.groups[g2])
+    }
+
+    func testCollapseMovesSelectionOutAndSelectExpands() {
+        var s = make(["a", "b", "c"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        s.select("b")
+        XCTAssertTrue(s.toggleCollapsed(g))
+        XCTAssertEqual(s.selected, "c")
+        XCTAssertEqual(s.visibleTabs, ["c"])
+        XCTAssertEqual(s.neighbor(1), "c", "접힌 탭은 건너뛴다")
+        s.select("a")
+        XCTAssertEqual(s.groups[g]?.collapsed, false, "접힌 묶음의 탭을 고르면 편다")
+    }
+
+    func testCannotCollapseWhenNothingOutside() {
+        var s = make(["a", "b"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        XCTAssertFalse(s.toggleCollapsed(g))
+        XCTAssertEqual(s.groups[g]?.collapsed, false)
+    }
+
+    func testRemoveSelectedSkipsCollapsed() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("c")
+        s.addToGroup("d", g)
+        s.select("b")
+        s.toggleCollapsed(g)
+        XCTAssertEqual(s.remove("b"), "a", "접힌 묶음 대신 왼쪽 탭을 고른다")
+    }
+
+    func testAssignJoinsAdjacentGroupInPlace() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        // c 는 묶음(a, b) 바로 오른쪽: 자리를 그대로 두고 묶음에 들어간다.
+        s.assign("c", to: g)
+        XCTAssertEqual(s.tabs, ["a", "b", "c", "d"])
+        XCTAssertEqual(s.tabs(in: g), ["a", "b", "c"])
+        // 끝 탭을 묶음 밖으로 빼면 자리는 그대로.
+        s.assign("c", to: nil)
+        XCTAssertEqual(s.tabs, ["a", "b", "c", "d"])
+        XCTAssertNil(s.group(of: "c"))
+    }
+
+    func testAssignFarTabMovesToGroupEnd() {
+        var s = make(["a", "b", "c", "d"])
+        let g = s.addToNewGroup("a")
+        s.assign("d", to: g)
+        XCTAssertEqual(s.tabs, ["a", "d", "b", "c"])
+        XCTAssertEqual(s.tabs(in: g), ["a", "d"])
+    }
+
+    func testAssignOutOfMiddleMovesAfterGroup() {
+        var s = make(["a", "b", "c"])
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        s.addToGroup("c", g)
+        s.assign("b", to: nil)
+        XCTAssertEqual(s.tabs, ["a", "c", "b"])
+        XCTAssertEqual(s.tabs(in: g), ["a", "c"])
+    }
+
+    func testAssignBetweenTwoGroups() {
+        var s = make(["a", "b", "c"])
+        let g1 = s.addToNewGroup("a")
+        let g2 = s.addToNewGroup("c")
+        // b 는 g1 과 g2 사이: 어느 쪽에든 제자리에서 들어간다.
+        s.assign("b", to: g2)
+        XCTAssertEqual(s.tabs, ["a", "b", "c"])
+        XCTAssertEqual(s.tabs(in: g2), ["b", "c"])
+        s.assign("b", to: g1)
+        XCTAssertEqual(s.tabs(in: g1), ["a", "b"])
+        XCTAssertEqual(s.tabs(in: g2), ["c"])
+    }
+
+    func testUngroupKeepsOrder() {
+        var s = make(["a", "b", "c"])
+        let g = s.addToNewGroup("b")
+        s.rename(g, to: "배포")
+        s.setColor(g, 11)
+        XCTAssertEqual(s.groups[g], TabGroupInfo(name: "배포", color: 3))
+        s.ungroup(g)
+        XCTAssertEqual(s.tabs, ["a", "b", "c"])
+        XCTAssertNil(s.group(of: "b"))
+        XCTAssertTrue(s.groups.isEmpty)
     }
 }

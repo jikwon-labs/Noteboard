@@ -48,7 +48,7 @@ final class ShortcutRecorder: ObservableObject {
         recording = action
         message = nil
         // 전역 단축키를 잠시 풀어야 같은 조합을 다시 누를 수 있다.
-        app?.hotKey.unregister()
+        app?.unregisterHotKeys()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handle(event)
             return nil
@@ -91,13 +91,13 @@ final class ShortcutRecorder: ObservableObject {
             message = "\(shortcut.display) 는 이미 '\(other.title)'에 쓰고 있습니다."
             return
         }
-        if action == .newNote, let app {
-            if !app.hotKey.register(shortcut) {
+        if action.isGlobal, let app, let hotKey = app.globalHotKey(for: action) {
+            if !hotKey.register(shortcut) {
                 message = "\(shortcut.display) 는 다른 앱이 이미 쓰고 있습니다."
-                app.hotKey.unregister()
+                hotKey.unregister()
                 return
             }
-            app.hotKey.unregister()
+            hotKey.unregister()
         }
         Preferences.shared.setShortcut(shortcut, for: action)
         stop()

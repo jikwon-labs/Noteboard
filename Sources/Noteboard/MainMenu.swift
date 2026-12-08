@@ -32,6 +32,7 @@ enum MainMenu {
         let drawing = file.addItem(withTitle: "새 그림", action: #selector(AppDelegate.newDrawing(_:)), keyEquivalent: "n")
         drawing.keyEquivalentModifierMask = [.command, .shift]
         file.addItem(withTitle: "노트 빠르게 열기…", action: #selector(AppDelegate.quickOpen(_:)), keyEquivalent: "o")
+        file.addItem(withTitle: "새 탭", action: #selector(NoteWindowController.newNoteTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "노트 목록 열기", action: #selector(AppDelegate.showNoteList(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "복사하고 닫기", action: #selector(NoteWindowController.copyAndClose(_:)), keyEquivalent: "\r")
@@ -93,6 +94,22 @@ enum MainMenu {
 
         let window = NSMenu(title: "윈도우")
         window.addItem(withTitle: "최소화", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(.separator())
+        let nextTab = window.addItem(withTitle: "다음 탭", action: #selector(NoteWindowController.selectNextNoteTab(_:)), keyEquivalent: "\t")
+        nextTab.keyEquivalentModifierMask = [.control]
+        let previousTab = window.addItem(withTitle: "이전 탭", action: #selector(NoteWindowController.selectPreviousNoteTab(_:)), keyEquivalent: "\t")
+        previousTab.keyEquivalentModifierMask = [.control, .shift]
+        // 크롬과 같은 ⌘⇧] / ⌘⇧[ 도 받는다(메뉴에는 숨김).
+        for (key, action) in [("]", #selector(NoteWindowController.selectNextNoteTab(_:))), ("[", #selector(NoteWindowController.selectPreviousNoteTab(_:)))] {
+            let alt = window.addItem(withTitle: key == "]" ? "다음 탭" : "이전 탭", action: action, keyEquivalent: key)
+            alt.keyEquivalentModifierMask = [.command, .shift]
+            alt.isHidden = true
+            alt.allowsKeyEquivalentWhenHidden = true
+        }
+        window.addItem(withTitle: "탭을 새 창으로 옮기기", action: #selector(NoteWindowController.moveNoteTabToNewWindow(_:)), keyEquivalent: "")
+        window.addItem(withTitle: "모든 창을 탭으로 합치기", action: #selector(NoteWindowController.mergeAllNoteWindows(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(withTitle: "노트 창 모두 앞으로", action: #selector(AppDelegate.bringAllToFront(_:)), keyEquivalent: "")
         add(window, to: main)
 
         applyShortcuts(to: main)
