@@ -100,7 +100,7 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
     public var defaultShortcut: Shortcut {
         switch self {
         case .newNote: return Shortcut(keyCode: 45, key: "n", option: true, shift: true)
-        case .toggleSidebar: return Shortcut(keyCode: 1, key: "s", command: true, control: true)
+        case .toggleSidebar: return Shortcut(keyCode: 11, key: "b", command: true)
         case .togglePreview: return Shortcut(keyCode: 35, key: "p", command: true, shift: true)
         case .toggleFloating: return Shortcut(keyCode: 17, key: "t", command: true, shift: true)
         case .bringAllToFront: return Shortcut(keyCode: 46, key: "m", option: true, shift: true)

@@ -47,6 +47,14 @@ enum Snapshots {
         second.editorTextView.insertText(samplePlain, replacementRange: NSRange(location: 0, length: 0))
         shots.append(("6-tabs", second.window!))
 
+        // 탭이 있는 창에서 사이드바를 연 모습: 경계선이 탭 막대를 넘지 않는지 본다.
+        let tabsSidebar = NoteCenter.shared.newNote()
+        tabsSidebar.editorTextView.insertText(sampleMarkdown, replacementRange: NSRange(location: 0, length: 0))
+        let tabsSidebarSecond = NoteCenter.shared.newTab(in: tabsSidebar)
+        tabsSidebarSecond.editorTextView.insertText(samplePlain, replacementRange: NSRange(location: 0, length: 0))
+        tabsSidebarSecond.setSidebar(visible: true)
+        shots.append(("6-tabs-sidebar", tabsSidebarSecond.window!))
+
         let grouped = NoteCenter.shared.newNote()
         grouped.editorTextView.insertText(sampleMarkdown, replacementRange: NSRange(location: 0, length: 0))
         let groupedSecond = NoteCenter.shared.newTab(in: grouped)

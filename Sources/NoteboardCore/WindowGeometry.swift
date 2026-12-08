@@ -4,6 +4,8 @@ import CoreGraphics
 public enum WindowGeometry {
     public static let minimumSize = CGSize(width: 260, height: 140)
     public static let sidebarWidth: CGFloat = 220
+    /// 사이드바를 끌어서 바꿀 수 있는 폭.
+    public static let sidebarWidthRange: ClosedRange<CGFloat> = 160...480
     /// 그림판을 열면 창 안을 글과 나눠 쓴다(처음엔 반씩, 경계선을 끌어 바꾼다).
     /// 그림판은 도구 막대가 들어갈 폭, 글은 몇 글자는 보일 폭을 남긴다.
     public static let drawingMinimumWidth: CGFloat = 190
@@ -17,6 +19,11 @@ public enum WindowGeometry {
         return min(max(clamped / areaWidth, 0.1), 0.9)
     }
     public static let cascadeStep: CGFloat = 22
+
+    /// 끌어서 정한 사이드바 폭을 허용 범위로 자르고 반올림한다.
+    public static func clampedSidebarWidth(_ width: CGFloat) -> CGFloat {
+        min(max(width, sidebarWidthRange.lowerBound), sidebarWidthRange.upperBound).rounded()
+    }
 
     /// 기본 크기: 화면 가로 1/4 × 세로 1/4.
     public static func defaultSize(screenFrame: CGRect) -> CGSize {

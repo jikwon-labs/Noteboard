@@ -34,6 +34,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var discarded = false
     private var saveWork: DispatchWorkItem?
     private var sidebarLeading: NSLayoutConstraint!
+    private var sidebarWidthConstraint: NSLayoutConstraint!
+    private var dragStartWidth: CGFloat = 0
     private var outsideClickMonitor: Any?
     private var editorTrailingToRoot: NSLayoutConstraint!
     private var drawingConstraints: [NSLayoutConstraint] = []
@@ -203,13 +205,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             tabStrip.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -134),
         ])
 
-        sidebarLeading = sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: -WindowGeometry.sidebarWidth)
+        let width = Preferences.shared.sidebarWidth
+        sidebarLeading = sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: -width)
+        // 정한 폭은 지키되, 창이 좁으면 편집기가 조금은 보이게 줄인다.
+        sidebarWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: width)
+        sidebarWidthConstraint.priority = .defaultHigh
         editorTrailingToRoot = editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor)
         NSLayoutConstraint.activate([
             sidebarLeading,
-            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+            // 제목 표시줄(탭 막대 포함) 아래에서 시작한다. 위로 올리면 경계선이 탭 막대를 가로지른다.
+            sidebar.topAnchor.constraint(equalTo: contentTop),
             sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: WindowGeometry.sidebarWidth),
+            sidebarWidthConstraint,
+            sidebar.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
 
             editorContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             editorContainer.topAnchor.constraint(equalTo: contentTop),
@@ -222,7 +230,35 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             scrollView.bottomAnchor.constraint(equalTo: editorContainer.bottomAnchor),
         ])
         sidebar.attachSearchTop(to: contentTop)
+
+        let handle = sidebar.resizeHandle
+        handle.onBegin = { [weak self] in
+            guard let self else { return }
+            self.dragStartWidth = self.sidebar.frame.width
+        }
+        handle.onDrag = { [weak self] dx in
+            guard let self, let root = self.window?.contentView else { return }
+            // 창이 좁아 더 못 넓히는 만큼은 폭 값에 넣지 않는다(저장되는 폭이 화면과 같게).
+            self.setSidebarWidth(min(self.dragStartWidth + dx, root.bounds.width - 40), save: false)
+        }
+        handle.onEnd = { [weak self] in
+            guard let self else { return }
+            Preferences.shared.sidebarWidth = self.sidebarWidthConstraint.constant
+        }
+        handle.onReset = { [weak self] in
+            self?.setSidebarWidth(WindowGeometry.sidebarWidth, save: true)
+        }
     }
+
+    /// 사이드바 폭을 바꾼다(허용 범위로 자른다). save 면 다음 창에도 쓰게 저장한다.
+    func setSidebarWidth(_ width: CGFloat, save: Bool) {
+        let clamped = WindowGeometry.clampedSidebarWidth(width)
+        sidebarWidthConstraint.constant = clamped
+        if !isSidebarVisible { sidebarLeading.constant = -clamped }
+        if save { Preferences.shared.sidebarWidth = clamped }
+    }
+
+    var sidebarWidth: CGFloat { sidebarWidthConstraint.constant }
 
     private func symbolButton(_ symbol: String, label: String, action: Selector) -> NSButton {
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
@@ -256,7 +292,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func buildTitlebar(in window: NSWindow) {
-        sidebarButton = symbolButton("sidebar.left", label: "사이드바", action: #selector(toggleSidebar(_:)))
+        sidebarButton = symbolButton("sidebar.left", label: "사이드바", action: #selector(toggleNoteSidebar(_:)))
         previewButton = symbolButton("eye", label: "미리보기", action: #selector(toggleNotePreview(_:)))
         pinButton = symbolButton("pin", label: "항상 위에", action: #selector(toggleFloating(_:)))
         drawingButton = symbolButton("scribble", label: "그림판", action: #selector(toggleDrawingPanel(_:)))
@@ -819,9 +855,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         isSidebarVisible = visible
         updateButtons()
-        // 사이드바가 제목 표시줄 왼쪽까지 덮으므로, 열려 있는 동안 탭 막대는 사이드바 오른쪽에서 시작한다.
-        tabStripLeading.constant = visible ? WindowGeometry.sidebarWidth + 8 : Self.tabStripInset
         if visible {
+            // 다른 창에서 폭을 바꿨을 수 있으니 열 때마다 저장된 폭을 따른다.
+            setSidebarWidth(Preferences.shared.sidebarWidth, save: false)
+            sidebarLeading.constant = -sidebarWidthConstraint.constant
             sidebar.isHidden = false
             sidebar.reload()
             if focusSearch { sidebar.focusSearch() }
@@ -837,7 +874,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 사이드바를 왼쪽에서 밀어 넣고 빼낸다. 동작 줄이기 설정이면 바로 바꾼다.
     private func slideSidebar(visible: Bool) {
-        let target: CGFloat = visible ? 0 : -WindowGeometry.sidebarWidth
+        let target: CGFloat = visible ? 0 : -sidebar.frame.width
         let finish = { [weak self] in
             guard let self, !self.isSidebarVisible else { return }
             self.sidebar.isHidden = true
@@ -924,7 +961,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     // MARK: - 메뉴 동작(응답자 사슬로 들어온다)
 
-    @objc func toggleSidebar(_ sender: Any?) {
+    /// `toggleSidebar(_:)` 라고 이름 지으면 NSWindow 의 같은 이름 동작이 메뉴 단축키를 먼저 받아 버린다.
+    @objc func toggleNoteSidebar(_ sender: Any?) {
         setSidebar(visible: !isSidebarVisible)
     }
 
@@ -984,7 +1022,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             let pinned = note.fileURL.map { NoteCenter.shared.isPinned($0) } ?? false
             item.title = pinned ? "고정 풀기" : "사이드바에 고정"
             return note.fileURL != nil
-        case #selector(toggleSidebar(_:)):
+        case #selector(toggleNoteSidebar(_:)):
             item.state = isSidebarVisible ? .on : .off
         case #selector(toggleNotePreview(_:)):
             item.state = isPreviewing ? .on : .off

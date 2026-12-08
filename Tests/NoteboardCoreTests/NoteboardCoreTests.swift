@@ -206,10 +206,19 @@ final class GeometryTests: XCTestCase {
     }
 }
 
+final class SidebarWidthTests: XCTestCase {
+    func testClamp() {
+        XCTAssertEqual(WindowGeometry.clampedSidebarWidth(100), 160)
+        XCTAssertEqual(WindowGeometry.clampedSidebarWidth(300.4), 300)
+        XCTAssertEqual(WindowGeometry.clampedSidebarWidth(900), 480)
+        XCTAssertTrue(WindowGeometry.sidebarWidthRange.contains(WindowGeometry.sidebarWidth))
+    }
+}
+
 final class ShortcutTests: XCTestCase {
     func testDisplay() {
         XCTAssertEqual(ShortcutAction.newNote.defaultShortcut.display, "⌥⇧N")
-        XCTAssertEqual(ShortcutAction.toggleSidebar.defaultShortcut.display, "⌃⌘S")
+        XCTAssertEqual(ShortcutAction.toggleSidebar.defaultShortcut.display, "⌘B")
         XCTAssertEqual(ShortcutAction.bringAllToFront.defaultShortcut.display, "⌥⇧M")
         XCTAssertEqual(ShortcutAction.allCases.filter(\.isGlobal), [.newNote, .bringAllToFront])
         XCTAssertEqual(Shortcut(keyCode: 49, key: " ", command: true).display, "⌘Space")

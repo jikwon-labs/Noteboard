@@ -24,6 +24,7 @@ final class Preferences: ObservableObject {
         static let windowWidth = "windowWidth"
         static let windowHeight = "windowHeight"
         static let drawingRatio = "drawingRatio"
+        static let sidebarWidth = "sidebarWidth"
     }
 
     static let defaultFontSize: Double = 13
@@ -107,5 +108,14 @@ final class Preferences: ObservableObject {
             defaults.set(newValue?.width ?? 0, forKey: Key.windowWidth)
             defaults.set(newValue?.height ?? 0, forKey: Key.windowHeight)
         }
+    }
+
+    /// 사용자가 끌어서 정한 사이드바 폭. 없으면 기본 폭.
+    var sidebarWidth: CGFloat {
+        get {
+            let w = defaults.double(forKey: Key.sidebarWidth)
+            return w > 0 ? WindowGeometry.clampedSidebarWidth(w) : WindowGeometry.sidebarWidth
+        }
+        set { defaults.set(Double(WindowGeometry.clampedSidebarWidth(newValue)), forKey: Key.sidebarWidth) }
     }
 }

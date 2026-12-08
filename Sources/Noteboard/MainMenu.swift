@@ -73,7 +73,7 @@ enum MainMenu {
         add(edit, to: main)
 
         let view = NSMenu(title: "보기")
-        view.addItem(withTitle: "사이드바", action: #selector(NoteWindowController.toggleSidebar(_:)), keyEquivalent: "").tag = tagFor[.toggleSidebar]!
+        view.addItem(withTitle: "사이드바", action: #selector(NoteWindowController.toggleNoteSidebar(_:)), keyEquivalent: "").tag = tagFor[.toggleSidebar]!
         let search = view.addItem(withTitle: "노트 검색", action: #selector(NoteWindowController.showNoteSearch(_:)), keyEquivalent: "f")
         search.keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "미리보기", action: #selector(NoteWindowController.toggleNotePreview(_:)), keyEquivalent: "").tag = tagFor[.togglePreview]!

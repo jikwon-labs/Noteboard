@@ -7,6 +7,8 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     let searchField = NSSearchField()
     private let tagButton = NSButton()
+    /// 오른쪽 가장자리: 끌어서 폭을 바꾼다(동작은 창이 붙인다).
+    let resizeHandle = SidebarResizeHandle()
     private let tableView = SidebarTableView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "")
@@ -81,7 +83,8 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         emptyLabel.textColor = Theme.secondaryText
         emptyLabel.alignment = .center
 
-        for v in [border, searchField, tagButton, scrollView, emptyLabel] as [NSView] {
+        // 손잡이는 맨 위에 둬서 목록·스크롤 막대보다 먼저 마우스를 받는다.
+        for v in [border, searchField, tagButton, scrollView, emptyLabel, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -106,6 +109,11 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             emptyLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 18),
             emptyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             emptyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+
+            resizeHandle.topAnchor.constraint(equalTo: topAnchor),
+            resizeHandle.bottomAnchor.constraint(equalTo: bottomAnchor),
+            resizeHandle.trailingAnchor.constraint(equalTo: trailingAnchor),
+            resizeHandle.widthAnchor.constraint(equalToConstant: 6),
         ])
 
         observer = NotificationCenter.default.addObserver(forName: .notesChanged, object: nil, queue: .main) { [weak self] _ in
@@ -483,5 +491,57 @@ final class NoteRowCell: NSTableCellView {
         titleField.isSelectable = false
         titleField.drawsBackground = false
         titleField.placeholderString = nil
+    }
+}
+
+/// 사이드바 오른쪽 가장자리의 손잡이. 끌면 폭이 바뀌고, 두 번 누르면 기본 폭으로 돌아간다.
+final class SidebarResizeHandle: NSView {
+    /// 끄는 동안 계속 부른다: 누른 순간부터 가로로 움직인 거리.
+    var onDrag: ((CGFloat) -> Void)?
+    var onBegin: (() -> Void)?
+    var onEnd: (() -> Void)?
+    var onReset: (() -> Void)?
+
+    private var startX: CGFloat = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+        setAccessibilityLabel("사이드바 폭")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // 사이드바가 편집기 위에 겹쳐 있어서 커서 영역 대신 추적 영역으로 커서를 바꾼다(편집기의 I 자 커서에 지지 않게).
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    /// 다른 앱을 보다가 와서도 첫 클릭부터 바로 끌 수 있게.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onReset?()
+            return
+        }
+        startX = event.locationInWindow.x
+        onBegin?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+        onDrag?(event.locationInWindow.x - startX)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if event.clickCount < 2 { onEnd?() }
     }
 }

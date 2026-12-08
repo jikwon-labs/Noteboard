@@ -156,7 +156,8 @@ final class NoteCenter {
         return drawingControllers.first { $0.drawing.fileURL?.standardizedFileURL.path == key }
     }
 
-    /// 사이드바에서 노트를 골랐을 때. 이미 열려 있으면 그 창을, 지금 창이 비어 있으면 그 창에, 아니면 새 창에.
+    /// 사이드바에서 노트를 골랐을 때. 이미 열려 있으면 그 탭을, 지금 창이 비어 있으면 그 창에, 아니면 지금 창의 새 탭에.
+    /// source 가 없거나(빠른 열기·링크) forceNewWindow 면 새 창에.
     func open(_ summary: NoteSummary, from source: NoteWindowController?, forceNewWindow: Bool = false) {
         if let existing = controller(for: summary.url) {
             existing.showAndFocus()
@@ -179,8 +180,14 @@ final class NoteCenter {
             return
         }
         let controller = NoteWindowController(note: note)
-        place(controller)
         controllers.append(controller)
+        if !forceNewWindow, let source, source.window != nil {
+            let set = source.tabSet ?? NoteTabSet(first: source)
+            source.tabSet = set
+            set.add(controller, select: true)
+        } else {
+            place(controller)
+        }
         controller.showAndFocus()
         if summary.hasDrawing { controller.setDrawingPanel(visible: true) }
     }

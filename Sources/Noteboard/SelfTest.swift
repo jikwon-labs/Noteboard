@@ -73,6 +73,30 @@ enum SelfTest {
             center.open(summary, from: b)
             check(center.controllers.count == countBefore, "이미 열린 노트를 고르면 새 창을 만들지 않는다")
         }
+        // 7-0. 글이 있는 창에서 다른 노트를 고르면 새 창이 아니라 그 창에 탭이 붙는다. "새 창에서 열기"는 따로 뜬 창.
+        let tabFile = folder.appendingPathComponent("탭 시험.md")
+        try? Data("탭으로 열릴 노트".utf8).write(to: tabFile)
+        center.reload()
+        if let summary = center.summaries.first(where: { $0.title == "탭 시험" }), let hostFrame = a.window?.frame {
+            let before = center.controllers.count
+            center.open(summary, from: a)
+            let opened = center.controller(for: tabFile)
+            check(center.controllers.count == before + 1 && opened != nil, "사이드바에서 고르면 노트가 하나 더 열린다")
+            check(opened?.tabSet != nil && opened?.tabSet === a.tabSet && a.tabSet?.count == 2 && a.tabSet?.selectedController === opened,
+                  "사이드바에서 고르면 지금 창에 탭으로 붙고 그 탭이 보인다")
+            check(opened?.window?.frame == hostFrame && a.window?.isVisible == false, "새 탭은 같은 자리에 뜨고 원래 탭은 뒤로 간다")
+            opened?.window?.close()
+            check(a.tabSet?.count ?? 1 == 1 && a.window?.isVisible == true, "그 탭을 닫으면 원래 탭이 다시 보인다")
+
+            center.open(summary, from: a, forceNewWindow: true)
+            let separate = center.controller(for: tabFile)
+            check(separate != nil && separate?.tabSet !== a.tabSet, "새 창에서 열기는 따로 뜬 창으로 연다")
+            separate?.window?.close()
+        } else {
+            check(false, "탭 시험 노트가 목록에 있다")
+        }
+        try? FileManager.default.removeItem(at: tabFile)
+        center.reload()
         // 사이드바는 편집기 위에 겹쳐 열린다: 창과 편집 영역이 움직이지 않는다.
         let frameBefore = b.window?.frame ?? .zero
         let editorBefore = b.editorAreaView.frame
@@ -85,6 +109,46 @@ enum SelfTest {
         b.setSidebar(visible: true)
         b.setSidebar(visible: false)
         check(b.window?.frame == frameBefore, "사이드바를 닫아도 창 크기·위치 그대로")
+
+        // 사이드바 폭: 끌어서 바꾼 폭이 반영·저장되고, 범위를 넘으면 잘린다.
+        let savedWidth = Preferences.shared.sidebarWidth
+        b.setSidebar(visible: true)
+        b.setSidebarWidth(250, save: true)
+        b.window?.contentView?.layoutSubtreeIfNeeded()
+        check(b.sidebarView.frame.width == 250 && Preferences.shared.sidebarWidth == 250, "사이드바 폭을 바꾸면 반영·저장된다: \(b.sidebarView.frame.width)")
+        b.setSidebarWidth(40, save: false)
+        check(b.sidebarWidth == WindowGeometry.sidebarWidthRange.lowerBound, "사이드바 폭은 최소 폭 아래로 줄지 않는다")
+        b.setSidebar(visible: false)
+        b.setSidebar(visible: true)
+        check(b.sidebarWidth == 250, "다시 열면 저장한 폭으로 열린다")
+        b.setSidebar(visible: false)
+        b.window?.contentView?.layoutSubtreeIfNeeded()
+        check((b.sidebarView.frame.maxX) <= 0, "닫으면 사이드바가 창 밖으로 빠진다: \(b.sidebarView.frame)")
+        // 실제 마우스처럼 창에 눌러-끌기-떼기를 보내 폭이 바뀌는지(손잡이가 마우스를 받는지).
+        b.setSidebarWidth(WindowGeometry.sidebarWidth, save: true)
+        b.setSidebar(visible: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))   // 미끄러져 나오는 애니메이션이 끝날 때까지
+        b.window?.contentView?.layoutSubtreeIfNeeded()
+        if let window = b.window, let root = window.contentView {
+            let edge = root.convert(NSPoint(x: b.sidebarView.frame.maxX - 2, y: b.sidebarView.frame.midY), to: nil)
+            let hit = root.superview.flatMap { root.hitTest($0.convert(edge, from: nil)) }
+            check(hit === b.sidebarView.resizeHandle, "사이드바 가장자리를 누르면 손잡이가 받는다 (받은 쪽: \(hit.map { String(describing: type(of: $0)) } ?? "없음"))")
+            func mouse(_ type: NSEvent.EventType, dx: CGFloat) {
+                if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: edge.x + dx, y: edge.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    window.sendEvent(e)
+                }
+            }
+            mouse(.leftMouseDown, dx: 0)
+            mouse(.leftMouseDragged, dx: 40)
+            mouse(.leftMouseDragged, dx: 80)
+            mouse(.leftMouseUp, dx: 80)
+            root.layoutSubtreeIfNeeded()
+            check(b.sidebarView.frame.width == WindowGeometry.sidebarWidth + 80 && Preferences.shared.sidebarWidth == WindowGeometry.sidebarWidth + 80,
+                  "가장자리를 80 끌면 폭이 80 늘고 저장된다: \(b.sidebarView.frame.width)")
+        }
+        b.setSidebar(visible: false)
+        Preferences.shared.sidebarWidth = savedWidth
 
         // 7-1. 사이드바 검색: 실제 키 입력과 같은 경로(필드 편집기에 글자 넣기)로 걸러지는지.
         try? Data("장보기 목록\n우유, 계란".utf8).write(to: folder.appendingPathComponent("장보기.txt"))
@@ -116,13 +180,27 @@ enum SelfTest {
             walk(menu)
             return found
         }
+        // 메뉴 동작은 실제 앱처럼 응답 체인(편집기 → 창 → 창 컨트롤러)으로 보낸다.
+        // 창 등이 같은 이름의 동작을 갖고 있으면 컨트롤러까지 오지 않으니 그것도 잡는다.
+        func sendThroughChain(_ selector: Selector, _ item: NSMenuItem, expect controller: NoteWindowController) {
+            guard let window = controller.window else { return }
+            var responder: NSResponder? = window.firstResponder
+            var target: AnyObject?
+            while let r = responder {
+                if r.responds(to: selector) { target = r; break }
+                responder = r.nextResponder
+            }
+            if target == nil, let delegate = window.delegate as AnyObject?, delegate.responds(to: selector) { target = delegate }
+            check(target === controller, "\(item.title) 메뉴 동작이 창 컨트롤러에 닿는다 (받은 쪽: \(target.map { String(describing: type(of: $0)) } ?? "없음"))")
+            _ = target?.perform(selector, with: item)
+        }
         for (action, expectVisible) in [(ShortcutAction.toggleSidebar, true), (.togglePreview, true), (.toggleFloating, !b.isFloating)] {
             let shortcut = Preferences.shared.shortcut(action)
             guard let item = menuItem(for: shortcut), let selector = item.action else {
                 check(false, "\(shortcut.display) 메뉴 항목이 있다")
                 continue
             }
-            b.perform(selector, with: item)
+            sendThroughChain(selector, item, expect: b)
             let state: Bool
             switch action {
             case .toggleSidebar: state = b.isSidebarVisible
@@ -130,14 +208,14 @@ enum SelfTest {
             default: state = b.isFloating
             }
             check(state == expectVisible, "\(shortcut.display) → \(item.title)")
-            b.perform(selector, with: item)
+            sendThroughChain(selector, item, expect: b)
         }
 
         // 7-3. ⌘D 는 그림판 패널을 열고 닫는다.
         if let item = menuItem(for: Shortcut(keyCode: 2, key: "d", command: true)), let selector = item.action {
-            b.perform(selector, with: item)
+            sendThroughChain(selector, item, expect: b)
             check(b.isDrawingVisible, "⌘D → \(item.title) 열기")
-            b.perform(selector, with: item)
+            sendThroughChain(selector, item, expect: b)
             check(!b.isDrawingVisible, "⌘D 한 번 더 → 닫기")
         } else {
             check(false, "⌘D 메뉴 항목이 있다")
