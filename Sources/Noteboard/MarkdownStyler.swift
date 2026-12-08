@@ -78,6 +78,14 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
                     .strikethroughColor: Theme.syntax]
         case .quote:
             return [.foregroundColor: Theme.secondaryText]
+        case .tag:
+            return [.foregroundColor: Theme.tag, .backgroundColor: Theme.tagBackground]
+        // 누를 수 있는 곳은 손가락 커서. 커서는 편집기가 이 속성을 보고 바꾼다(직접 바꾸면 I자 커서와 번갈아 깜빡인다).
+        case .wikiLink:
+            return [.foregroundColor: Theme.link, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .underlineColor: Theme.link.withAlphaComponent(0.45), .cursor: NSCursor.pointingHand]
+        case .checkbox(let checked):
+            return [.foregroundColor: checked ? Theme.syntax : Theme.accent, .cursor: NSCursor.pointingHand]
         }
     }
 }

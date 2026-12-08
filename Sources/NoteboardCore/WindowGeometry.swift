@@ -4,6 +4,18 @@ import CoreGraphics
 public enum WindowGeometry {
     public static let minimumSize = CGSize(width: 260, height: 140)
     public static let sidebarWidth: CGFloat = 220
+    /// 그림판을 열면 창 안을 글과 나눠 쓴다(처음엔 반씩, 경계선을 끌어 바꾼다).
+    /// 그림판은 도구 막대가 들어갈 폭, 글은 몇 글자는 보일 폭을 남긴다.
+    public static let drawingMinimumWidth: CGFloat = 190
+    public static let textMinimumWidthBesideDrawing: CGFloat = 120
+
+    /// 경계선을 끌었을 때 그림판이 차지할 비율. `areaWidth` 는 글 + 그림판 전체 폭, `drawingWidth` 는 원하는 그림판 폭.
+    public static func drawingRatio(drawingWidth: CGFloat, areaWidth: CGFloat) -> CGFloat {
+        guard areaWidth > 0 else { return 0.5 }
+        let maxWidth = max(drawingMinimumWidth, areaWidth - textMinimumWidthBesideDrawing)
+        let clamped = min(max(drawingWidth, drawingMinimumWidth), maxWidth)
+        return min(max(clamped / areaWidth, 0.1), 0.9)
+    }
     public static let cascadeStep: CGFloat = 22
 
     /// 기본 크기: 화면 가로 1/4 × 세로 1/4.

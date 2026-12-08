@@ -29,7 +29,15 @@ enum MainMenu {
 
         let file = NSMenu(title: "파일")
         file.addItem(withTitle: "새 노트", action: #selector(AppDelegate.newNote(_:)), keyEquivalent: "n")
+        let drawing = file.addItem(withTitle: "새 그림", action: #selector(AppDelegate.newDrawing(_:)), keyEquivalent: "n")
+        drawing.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: "노트 빠르게 열기…", action: #selector(AppDelegate.quickOpen(_:)), keyEquivalent: "o")
         file.addItem(withTitle: "노트 목록 열기", action: #selector(AppDelegate.showNoteList(_:)), keyEquivalent: "")
+        file.addItem(.separator())
+        file.addItem(withTitle: "복사하고 닫기", action: #selector(NoteWindowController.copyAndClose(_:)), keyEquivalent: "\r")
+        let append = file.addItem(withTitle: "다른 노트에 붙이고 닫기…", action: #selector(NoteWindowController.appendToNoteAndClose(_:)), keyEquivalent: "\r")
+        append.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: "사이드바에 고정", action: #selector(NoteWindowController.togglePinNote(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, to: main)
@@ -58,6 +66,9 @@ enum MainMenu {
         find.addItem(findItem("선택 항목으로 찾기", key: "e", tag: NSTextFinder.Action.setSearchString.rawValue))
         let findParent = edit.addItem(withTitle: "찾기", action: nil, keyEquivalent: "")
         edit.setSubmenu(find, for: findParent)
+        edit.addItem(.separator())
+        let checklist = edit.addItem(withTitle: "체크리스트", action: #selector(EditorTextView.toggleChecklist(_:)), keyEquivalent: "l")
+        checklist.keyEquivalentModifierMask = [.command, .shift]
         add(edit, to: main)
 
         let view = NSMenu(title: "보기")
@@ -67,6 +78,8 @@ enum MainMenu {
         view.addItem(withTitle: "미리보기", action: #selector(NoteWindowController.toggleNotePreview(_:)), keyEquivalent: "").tag = tagFor[.togglePreview]!
         let format = view.addItem(withTitle: "일반 텍스트로 바꾸기", action: #selector(NoteWindowController.toggleNoteFormat(_:)), keyEquivalent: "m")
         format.keyEquivalentModifierMask = [.command, .shift]
+        // 한 손(왼손 엄지 + 가운데손가락)으로 누르기 쉬운 ⌘D.
+        view.addItem(withTitle: "그림판", action: #selector(NoteWindowController.toggleDrawingPanel(_:)), keyEquivalent: "d")
         view.addItem(withTitle: "항상 위에", action: #selector(NoteWindowController.toggleFloating(_:)), keyEquivalent: "").tag = tagFor[.toggleFloating]!
         view.addItem(.separator())
         view.addItem(withTitle: "글자 크게", action: #selector(AppDelegate.increaseFontSize(_:)), keyEquivalent: "+")

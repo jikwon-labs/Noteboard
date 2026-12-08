@@ -63,6 +63,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         newNote.keyEquivalentModifierMask = MainMenu.modifierFlags(shortcut)
         newNote.target = app
         menu.addItem(newNote)
+        let drawing = NSMenuItem(title: "새 그림", action: #selector(AppDelegate.newDrawing(_:)), keyEquivalent: "")
+        drawing.target = app
+        menu.addItem(drawing)
+        let quick = NSMenuItem(title: "노트 빠르게 열기…", action: #selector(AppDelegate.quickOpen(_:)), keyEquivalent: "")
+        quick.target = app
+        menu.addItem(quick)
         let list = NSMenuItem(title: "노트 목록 열기", action: #selector(AppDelegate.showNoteList(_:)), keyEquivalent: "")
         list.target = app
         menu.addItem(list)

@@ -5,6 +5,8 @@ import NoteboardCore
 /// MD 미리보기. 스크립트는 끄고, 링크는 기본 브라우저로 연다.
 final class PreviewView: NSView, WKNavigationDelegate {
     private let webView: WKWebView
+    /// `[[노트 제목]]` 링크를 눌렀을 때.
+    var onOpenWikiLink: ((String) -> Void)?
 
     override init(frame: NSRect) {
         let config = WKWebViewConfiguration()
@@ -37,6 +39,9 @@ final class PreviewView: NSView, WKNavigationDelegate {
         if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
             if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
                 NSWorkspace.shared.open(url)
+            } else if url.scheme == MarkdownHTML.wikiScheme {
+                let encoded = url.absoluteString.dropFirst(MarkdownHTML.wikiScheme.count + 1)
+                if let title = String(encoded).removingPercentEncoding { onOpenWikiLink?(title) }
             }
             decisionHandler(.cancel)
             return
@@ -65,6 +70,8 @@ final class PreviewView: NSView, WKNavigationDelegate {
         .done { color: #85858B; text-decoration: line-through; }
         strong { color: #F5F5F7; }
         a { color: #8AB4F8; text-decoration: none; } a:hover { text-decoration: underline; }
+        a.wiki { text-decoration: underline; text-decoration-color: rgba(138,180,248,0.45); }
+        .tag { color: \(Theme.accentHex); background: rgba(226,166,88,0.12); border-radius: 3px; padding: 0 2px; }
         code { font: 0.92em ui-monospace, "SF Mono", Menlo, monospace; background: rgba(255,255,255,0.08); color: #E3C9A3; padding: 0 4px; border-radius: 3px; }
         pre { background: rgba(255,255,255,0.05); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
         pre code { background: none; padding: 0; }

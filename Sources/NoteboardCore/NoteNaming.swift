@@ -46,14 +46,17 @@ public enum NoteNaming {
 
     /// 폴더에 이미 있는 이름과 겹치지 않는 `이름.확장자`. 겹치면 `이름 (2).확장자` 처럼 번호를 붙인다.
     /// macOS 기본 디스크는 대소문자를 가리지 않으므로 비교도 대소문자를 무시한다.
-    public static func uniqueFileName(stem: String, ext: String, existing: Set<String>) -> String {
+    /// `alsoFree` 확장자로도 같은 이름이 비어 있어야 한다(글 노트는 옆에 붙는 그림 `이름.png` 자리도 비워 둔다).
+    public static func uniqueFileName(stem: String, ext: String, existing: Set<String>, alsoFree: [String] = []) -> String {
         let taken = Set(existing.map { $0.lowercased() })
-        let first = "\(stem).\(ext)"
-        if !taken.contains(first.lowercased()) { return first }
+        func free(_ s: String) -> Bool {
+            ([ext] + alsoFree).allSatisfy { !taken.contains("\(s).\($0)".lowercased()) }
+        }
+        if free(stem) { return "\(stem).\(ext)" }
         var n = 2
         while true {
-            let candidate = "\(stem) (\(n)).\(ext)"
-            if !taken.contains(candidate.lowercased()) { return candidate }
+            let candidate = "\(stem) (\(n))"
+            if free(candidate) { return "\(candidate).\(ext)" }
             n += 1
         }
     }

@@ -27,6 +27,8 @@ enum Theme {
     static let rowSelection = NSColor(white: 1, alpha: 0.09)
     static let separator = NSColor(white: 1, alpha: 0.07)
     static let buttonIdle = NSColor(hex: 0xA1A1A6)
+    static let tag = NSColor(hex: 0xE2A658)
+    static let tagBackground = NSColor(hex: 0xE2A658, alpha: 0.12)
 
     static let accentHex = "#E2A658"
 

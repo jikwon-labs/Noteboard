@@ -139,7 +139,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(NoteNaming.isUntitledStem(untitledAgain.deletingPathExtension().lastPathComponent))
 
         try Data("숨김".utf8).write(to: folder.appendingPathComponent(".hidden.md"))
-        try Data("그림".utf8).write(to: folder.appendingPathComponent("image.png"))
+        try Data("사진".utf8).write(to: folder.appendingPathComponent("photo.jpg"))
         let list = lib.list()
         XCTAssertEqual(list.count, 3)
         XCTAssertTrue(list.allSatisfy { NoteLibrary.isNoteFile($0.url) })
@@ -196,6 +196,13 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(first, CGPoint(x: 567, y: 353))
         let second = WindowGeometry.origin(for: size, in: visible, occupied: [first])
         XCTAssertEqual(second, CGPoint(x: 589, y: 331))
+    }
+
+    func testDrawingRatioClamps() {
+        XCTAssertEqual(WindowGeometry.drawingRatio(drawingWidth: 300, areaWidth: 600), 0.5, accuracy: 0.001)
+        // 그림판은 190 아래로, 글은 120 아래로 줄지 않는다.
+        XCTAssertEqual(WindowGeometry.drawingRatio(drawingWidth: 50, areaWidth: 600), 190.0 / 600, accuracy: 0.001)
+        XCTAssertEqual(WindowGeometry.drawingRatio(drawingWidth: 590, areaWidth: 600), 480.0 / 600, accuracy: 0.001)
     }
 }
 
@@ -271,5 +278,208 @@ final class MarkdownTests: XCTestCase {
     func testHTMLBlocksUnsafeLinks() {
         XCTAssertTrue(MarkdownHTML.render("[x](javascript:alert(1))").contains("href=\"#\""))
         XCTAssertTrue(MarkdownHTML.render("주소 https://example.com/a_b_c 끝").contains("<a href=\"https://example.com/a_b_c\">"))
+    }
+}
+
+final class ChecklistTests: XCTestCase {
+    func testToggleMovesCheckedItemToEndOfList() {
+        let text = "할 일\n- [ ] 우유\n  - 저지방\n- [ ] 계란\n- [ ] 빵\n\n끝"
+        let at = (text as NSString).range(of: "우유").location
+        let edit = Checklist.toggle(in: text, at: at)!
+        XCTAssertEqual(edit.applied(to: text), "할 일\n- [ ] 계란\n- [ ] 빵\n- [x] 우유\n  - 저지방\n\n끝")
+    }
+
+    func testUncheckStaysInPlace() {
+        let text = "- [x] 하나\n- [ ] 둘"
+        XCTAssertEqual(Checklist.toggle(in: text, at: 0)!.applied(to: text), "- [ ] 하나\n- [ ] 둘")
+    }
+
+    func testToggleLastLineWithoutNewline() {
+        let text = "- [ ] 하나\n- [ ] 둘"
+        XCTAssertEqual(Checklist.toggle(in: text, at: 3)!.applied(to: text), "- [ ] 둘\n- [x] 하나")
+        XCTAssertNil(Checklist.toggle(in: "그냥 줄", at: 1))
+    }
+
+    func testToggleLineCommand() {
+        XCTAssertEqual(Checklist.toggleLine(in: "  장보기", at: 3)!.applied(to: "  장보기"), "  - [ ] 장보기")
+        XCTAssertEqual(Checklist.toggleLine(in: "- 장보기", at: 3)!.applied(to: "- 장보기"), "- [ ] 장보기")
+        XCTAssertEqual(Checklist.toggleLine(in: "- [ ] 장보기", at: 3)!.applied(to: "- [ ] 장보기"), "- [x] 장보기")
+        XCTAssertEqual(Checklist.toggleLine(in: "", at: 0)!.applied(to: ""), "- [ ] ")
+        // 커서가 마지막 줄 끝에 있을 때(줄바꿈으로 끝나지 않는 글)
+        XCTAssertEqual(Checklist.toggleLine(in: "\n빵", at: 2)!.applied(to: "\n빵"), "\n- [ ] 빵")
+        XCTAssertEqual(Checklist.toggleLine(in: "빵\n", at: 2)!.applied(to: "빵\n"), "빵\n- [ ] ")
+    }
+
+    func testBoxRange() {
+        XCTAssertEqual(Checklist.boxRange(inLine: "  - [x] 끝"), NSRange(location: 4, length: 3))
+        XCTAssertNil(Checklist.boxRange(inLine: "- [링크](a)"))
+    }
+}
+
+final class TagAndLinkTests: XCTestCase {
+    func testTags() {
+        let text = "# 제목\n#할일 회의 #프로젝트/noteboard #1 a#b\n`#코드` 와 http://x.com/#frag\n```\n#블록\n```\n#할일 #끝-"
+        XCTAssertEqual(NoteTags.tags(in: text), ["할일", "프로젝트/noteboard", "끝"])
+    }
+
+    func testTagSearch() {
+        let now = Date()
+        let a = NoteSummary(url: URL(fileURLWithPath: "/n/a.md"), title: "a", format: .markdown, created: now, modified: now, body: "#할일/오늘 우유")
+        let b = NoteSummary(url: URL(fileURLWithPath: "/n/b.md"), title: "b", format: .markdown, created: now, modified: now, body: "#할일들 우유")
+        XCTAssertEqual(NoteSearch.filter([a, b], query: "#할일", now: now).map(\.title), ["a"])
+        XCTAssertEqual(NoteSearch.filter([a, b], query: "#할일들 우유", now: now).map(\.title), ["b"])
+        XCTAssertEqual(NoteTags.allTags(in: [a, b]).map(\.name).sorted(), ["할일/오늘", "할일들"])
+    }
+
+    func testWikiLinks() {
+        let text = "참고 [[API 메모]] 와 [[ ]] 그리고 [[읽을 책]]"
+        XCTAssertEqual(WikiLink.links(in: text).map(\.title), ["API 메모", "읽을 책"])
+        let loc = (text as NSString).range(of: "메모").location
+        XCTAssertEqual(WikiLink.link(at: loc, in: text)?.title, "API 메모")
+        XCTAssertNil(WikiLink.link(at: 0, in: text))
+    }
+
+    func testCompletionRange() {
+        let text = "앞 [[AP"
+        XCTAssertEqual(WikiLink.completionRange(in: text, caret: (text as NSString).length), NSRange(location: 4, length: 2))
+        XCTAssertNil(WikiLink.completionRange(in: "[[끝]] 뒤", caret: 6))
+        XCTAssertEqual(WikiLink.completionRange(in: "[[", caret: 2), NSRange(location: 2, length: 0))
+    }
+
+    func testResolveAndCompletions() {
+        let now = Date()
+        let api = NoteSummary(url: URL(fileURLWithPath: "/n/API 메모.md"), title: "API 메모", format: .markdown, created: now, modified: now, body: "")
+        let slash = NoteSummary(url: URL(fileURLWithPath: "/n/a-b.md"), title: "a-b", format: .markdown, created: now, modified: now, body: "")
+        let untitled = NoteSummary(url: URL(fileURLWithPath: "/n/Untitled-20261116-143205.md"), title: "", format: .markdown, created: now, modified: now, body: "장보기 목록\n우유")
+        let notes = [api, slash, untitled]
+        XCTAssertEqual(WikiLink.resolve("api 메모", in: notes)?.url, api.url)
+        XCTAssertEqual(WikiLink.resolve("a/b", in: notes)?.url, slash.url)
+        XCTAssertEqual(WikiLink.resolve("장보기 목록", in: notes)?.url, untitled.url)
+        XCTAssertNil(WikiLink.resolve("없음", in: notes))
+        XCTAssertEqual(WikiLink.completions(for: "메", in: notes), ["API 메모"])
+        XCTAssertEqual(WikiLink.completions(for: "a", in: notes), ["API 메모", "a-b"])
+    }
+
+    func testHighlighterTagsLinksAndCheckbox() {
+        let text = "- [x] 끝 #태그 [[노트]] `#아님`"
+        let tokens = MarkdownHighlighter.tokens(in: text)
+        let ns = text as NSString
+        XCTAssertTrue(tokens.contains(MarkdownToken(.checkbox(checked: true), NSRange(location: 2, length: 3))))
+        XCTAssertTrue(tokens.contains(MarkdownToken(.tag, ns.range(of: "#태그"))))
+        XCTAssertTrue(tokens.contains(MarkdownToken(.wikiLink, ns.range(of: "노트"))))
+        XCTAssertFalse(tokens.contains { $0.style == .tag && $0.range == ns.range(of: "#아님") })
+    }
+
+    func testHTMLTagsAndWikiLinks() {
+        let html = MarkdownHTML.render("#할일 [[API 메모]] [링크](https://a.com/#x) `#코드`")
+        XCTAssertTrue(html.contains("<span class=\"tag\">#할일</span>"), html)
+        XCTAssertTrue(html.contains("<a class=\"wiki\" href=\"noteboard-note:API%20%EB%A9%94%EB%AA%A8\">API 메모</a>"), html)
+        XCTAssertTrue(html.contains("<a href=\"https://a.com/#x\">링크</a>"), html)
+        XCTAssertTrue(html.contains("<code>#코드</code>"), html)
+    }
+}
+
+final class PinAndDrawingTests: XCTestCase {
+    var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("noteboard-pin-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func testPinnedSurvivesSaveAndRenameAndSortsFirst() throws {
+        let lib = NoteLibrary(folder: folder)
+        let old = try lib.create(text: "오래된", title: "오래된", format: .markdown, created: Date().addingTimeInterval(-100))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-100)], ofItemAtPath: old.path)
+        _ = try lib.create(text: "새것", title: "새것", format: .markdown)
+        XCTAssertEqual(lib.list().map(\.title), ["새것", "오래된"])
+        try lib.setPinned(true, for: old)
+        XCTAssertEqual(lib.list().map(\.title), ["오래된", "새것"])
+        try lib.write("고친 내용", to: old)
+        XCTAssertTrue(lib.isPinned(old), "저장해도 고정이 남는다")
+        let renamed = try lib.rename(old, title: "바뀐 이름", format: .markdown)
+        XCTAssertTrue(lib.isPinned(renamed), "이름을 바꿔도 고정이 남는다")
+        try lib.setPinned(false, for: renamed)
+        XCTAssertFalse(lib.isPinned(renamed))
+    }
+
+    func testDrawingNoteFile() throws {
+        let lib = NoteLibrary(folder: folder)
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        let url = try lib.create(data: png, title: "", format: .drawing)
+        XCTAssertEqual(url.pathExtension, "png")
+        let summary = try XCTUnwrap(lib.list().first)
+        XCTAssertEqual(summary.format, .drawing)
+        XCTAssertEqual(summary.body, "")
+        XCTAssertEqual(summary.displayTitle, "그림")
+        try lib.deleteIfBlank(url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "그림은 빈 노트로 지우지 않는다")
+        XCTAssertEqual(NoteFormat.drawing.toggled, .drawing)
+    }
+
+    func testAppend() throws {
+        XCTAssertEqual(NoteText.appending("새 줄\n", to: "원래\n\n"), "원래\n\n새 줄\n")
+        XCTAssertEqual(NoteText.appending("새 줄", to: ""), "새 줄\n")
+        let lib = NoteLibrary(folder: folder)
+        let url = try lib.create(text: "받은 편지함", title: "받은 편지함", format: .markdown)
+        try lib.append("- 할 일", to: url)
+        XCTAssertEqual(try lib.read(url), "받은 편지함\n\n- 할 일\n")
+    }
+}
+
+final class AttachedDrawingTests: XCTestCase {
+    var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("noteboard-attached-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func testAttachedDrawingFollowsNote() throws {
+        let lib = NoteLibrary(folder: folder)
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        let note = try lib.create(text: "", title: "", format: .markdown)
+        try lib.writeAttachedDrawing(png, for: note)
+        // 목록에는 노트 한 줄만, 그림은 그 노트에 붙어 있다.
+        let list = lib.list()
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list.first?.format, .markdown)
+        XCTAssertTrue(list.first?.hasDrawing == true)
+        XCTAssertEqual(list.first?.displayTitle, "그림")
+        // 글이 비어도 그림이 있으면 지우지 않는다.
+        try lib.deleteIfBlank(note)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+        // 이름을 바꾸면 그림도 따라간다.
+        let renamed = try lib.rename(note, title: "구상", format: .markdown)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)), ["구상.md", "구상.png"])
+        let txt = try lib.rename(renamed, title: "구상", format: .plainText)
+        XCTAssertNotNil(lib.attachedDrawing(for: txt))
+        // 휴지통으로 보내면 둘 다 간다.
+        try lib.trash(txt)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }, [])
+    }
+
+    func testNewNoteAvoidsLoneDrawingName() throws {
+        let lib = NoteLibrary(folder: folder)
+        _ = try lib.create(data: Data([1]), title: "스케치", format: .drawing)
+        let note = try lib.create(text: "글", title: "스케치", format: .markdown)
+        XCTAssertEqual(note.lastPathComponent, "스케치 (2).md", "따로 있는 그림이 남의 노트에 붙지 않게 이름을 비킨다")
+        XCTAssertEqual(lib.list().count, 2)
+        XCTAssertEqual(NoteNaming.uniqueFileName(stem: "a", ext: "md", existing: ["a.png"], alsoFree: ["png"]), "a (2).md")
+    }
+
+    func testMoveAllKeepsDrawingWithNote() throws {
+        let lib = NoteLibrary(folder: folder)
+        let note = try lib.create(text: "x", title: "노트", format: .markdown)
+        try lib.writeAttachedDrawing(Data([1]), for: note)
+        let dest = folder.appendingPathComponent("moved")
+        _ = try lib.moveAll(to: dest)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dest.path)), ["노트.md", "노트.png"])
     }
 }

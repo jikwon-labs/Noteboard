@@ -16,6 +16,12 @@ public enum MarkdownStyle: Equatable, Sendable {
     /// 완료된 체크박스 항목의 내용. 흐리게 + 취소선.
     case done
     case quote
+    /// `#태그`
+    case tag
+    /// `[[노트 제목]]` 의 제목 부분.
+    case wikiLink
+    /// 체크리스트 상자 `[ ]` / `[x]`. 눌러서 체크한다.
+    case checkbox(checked: Bool)
 }
 
 public struct MarkdownToken: Equatable, Sendable {
@@ -91,8 +97,9 @@ public enum MarkdownHighlighter {
             let box = m.range(at: 4)
             let content = m.range(at: 5)
             if box.location != NSNotFound {
-                out.append(MarkdownToken(.syntax, shifted(box)))
                 let checked = ns.substring(with: box).lowercased().contains("x")
+                let boxOnly = NSRange(location: box.location, length: 3)
+                out.append(MarkdownToken(.checkbox(checked: checked), shifted(boxOnly)))
                 if checked, content.length > 0 { out.append(MarkdownToken(.done, shifted(content))) }
             }
             if content.length > 0 { inline(ns.substring(with: content), offset: offset + content.location, into: &out) }
@@ -123,6 +130,13 @@ public enum MarkdownHighlighter {
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location + whole.length - ticks, length: ticks))))
             protected.append(whole)
         }
+        for m in WikiLink.regex.matches(in: text, range: full) where isFree(m.range) {
+            let title = m.range(at: 1)
+            out.append(MarkdownToken(.syntax, shifted(NSRange(location: m.range.location, length: 2))))
+            out.append(MarkdownToken(.wikiLink, shifted(title)))
+            out.append(MarkdownToken(.syntax, shifted(NSRange(location: NSMaxRange(title), length: 2))))
+            protected.append(m.range)
+        }
         for m in link.matches(in: text, range: full) where isFree(m.range) {
             let textRange = m.range(at: 1)
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: m.range.location, length: 1))))
@@ -142,6 +156,9 @@ public enum MarkdownHighlighter {
         wrapped(italicStar, markerLength: 1, style: .italic)
         wrapped(italicUnderscore, markerLength: 1, style: .italic)
         wrapped(strike, markerLength: 2, style: .strikethrough)
+        for r in NoteTags.ranges(inLine: text) where isFree(r) {
+            out.append(MarkdownToken(.tag, shifted(r)))
+        }
     }
 
     static let fence = try! NSRegularExpression(pattern: #"^\s{0,3}(```|~~~)"#)

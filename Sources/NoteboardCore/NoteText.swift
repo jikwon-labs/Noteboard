@@ -21,4 +21,13 @@ public enum NoteText {
     public static func isBlank(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// `base` 끝에 `addition` 을 붙인다. 둘 사이에는 빈 줄 하나. 붙일 글 앞뒤의 빈 줄은 정리한다.
+    public static func appending(_ addition: String, to base: String) -> String {
+        let add = addition.trimmingCharacters(in: .newlines)
+        if add.isEmpty { return base }
+        let trimmedBase = base.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        if trimmedBase.isEmpty { return add + "\n" }
+        return trimmedBase + "\n\n" + add + "\n"
+    }
 }

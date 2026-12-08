@@ -98,6 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NoteCenter.shared.newNote()
     }
 
+    @objc func newDrawing(_ sender: Any?) {
+        NoteCenter.shared.newDrawing()
+    }
+
+    @objc func quickOpen(_ sender: Any?) {
+        QuickOpenPanel.shared.show(mode: .open)
+    }
+
     @objc func showNoteList(_ sender: Any?) {
         NoteCenter.shared.newNote(showSidebar: true, focusSearch: true)
     }

@@ -35,6 +35,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var saveWork: DispatchWorkItem?
     private var sidebarLeading: NSLayoutConstraint!
     private var outsideClickMonitor: Any?
+    private var editorTrailingToRoot: NSLayoutConstraint!
+    private var drawingConstraints: [NSLayoutConstraint] = []
+    /// 그림판 폭 = 글 폭 × 비율. 경계선을 끌면 새로 만든다.
+    private var drawingRatioConstraint: NSLayoutConstraint?
+    private var splitHandle: SplitHandleView?
+    /// 창 안에서 글과 반씩 나눠 쓰는 그림판. 처음 열 때 만든다.
+    private(set) var drawingPanel: DrawingPanelView?
+    private(set) var isDrawingVisible = false
+    private var drawingDirty = false
+    private var drawingSaveWork: DispatchWorkItem?
+    /// 마지막으로 읽거나 쓴 그림 파일의 수정 시각(다른 프로그램이 고쳤는지 볼 때).
+    private var drawingModified: Date?
+    private var drawingButton: NSButton!
     private var observers: [NSObjectProtocol] = []
 
     private var sidebarButton: NSButton!
@@ -128,6 +141,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.delegate = self
         textView.lineNumberRuler = ruler
         textView.setAccessibilityLabel("노트 내용")
+        textView.noteSummaries = { NoteCenter.shared.summaries }
+        textView.onOpenWikiLink = { [weak self] title in NoteCenter.shared.openNote(titled: title, from: self) }
 
         styler.textView = textView
         storage.delegate = styler
@@ -162,6 +177,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         editorContainer.addSubview(scrollView)
 
         sidebarLeading = sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: -WindowGeometry.sidebarWidth)
+        editorTrailingToRoot = editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor)
         NSLayoutConstraint.activate([
             sidebarLeading,
             sidebar.topAnchor.constraint(equalTo: root.topAnchor),
@@ -170,7 +186,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
             editorContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             editorContainer.topAnchor.constraint(equalTo: contentTop),
-            editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            editorTrailingToRoot,
             editorContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
             scrollView.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor),
@@ -216,6 +232,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         sidebarButton = symbolButton("sidebar.left", label: "사이드바", action: #selector(toggleSidebar(_:)))
         previewButton = symbolButton("eye", label: "미리보기", action: #selector(toggleNotePreview(_:)))
         pinButton = symbolButton("pin", label: "항상 위에", action: #selector(toggleFloating(_:)))
+        drawingButton = symbolButton("scribble", label: "그림판", action: #selector(toggleDrawingPanel(_:)))
 
         formatButton = NSButton(title: "MD", target: self, action: #selector(toggleNoteFormat(_:)))
         formatButton.isBordered = false
@@ -231,7 +248,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         ])
 
         window.addTitlebarAccessoryViewController(accessory([sidebarButton], attribute: .leading, width: 30))
-        window.addTitlebarAccessoryViewController(accessory([formatButton, previewButton, pinButton], attribute: .trailing, width: 98))
+        window.addTitlebarAccessoryViewController(accessory([formatButton, previewButton, drawingButton, pinButton], attribute: .trailing, width: 126))
     }
 
     // MARK: - 노트 내용
@@ -252,10 +269,18 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 비어 있는 이 창에 사이드바에서 고른 노트를 연다.
     func load(_ doc: NoteDocument) {
         saveWork?.cancel()
+        saveDrawingNow()
         if isPreviewing { setPreview(false) }
         note = doc
         apply(doc)
         sidebar.highlightCurrent()
+        // 그림이 붙은 노트면 그림판을 열고, 아니면 닫는다.
+        let hasDrawing = attachedDrawingURL != nil
+        if hasDrawing || isDrawingVisible {
+            drawingPanel?.canvas.reset()
+            drawingModified = nil
+            setDrawingPanel(visible: hasDrawing)
+        }
     }
 
     private func updateTitle() {
@@ -273,6 +298,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         previewButton.alphaValue = note.format == .markdown ? 1 : 0.3
         tint(previewButton, on: isPreviewing)
         tint(pinButton, on: isFloating)
+        tint(drawingButton, on: isDrawingVisible)
         tint(sidebarButton, on: isSidebarVisible, color: Theme.currentLineNumber)
         let pinSymbol = isFloating ? "pin.fill" : "pin"
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
@@ -322,10 +348,164 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if textView.hasMarkedText() { textView.unmarkText() }
         note.text = textView.string
         NoteCenter.shared.save(note)
+        saveDrawingNow()
+    }
+
+    // MARK: - 그림판 패널
+
+    /// 이 노트에 붙은 그림 파일(있을 때만).
+    var attachedDrawingURL: URL? {
+        note.fileURL.flatMap { NoteLibrary(folder: $0.deletingLastPathComponent()).attachedDrawing(for: $0) }
+    }
+
+    /// 그림판을 열고 닫는다. 창 크기는 그대로 두고, 글 자리를 글과 그림판이 반씩 나눠 쓴다.
+    func setDrawingPanel(visible: Bool) {
+        guard let window, let root = window.contentView else { return }
+        if visible == isDrawingVisible { return }
+        if !visible { saveDrawingNow() }
+        let panel = drawingPanel ?? makeDrawingPanel(in: root)
+        isDrawingVisible = visible
+        panel.isHidden = !visible
+        splitHandle?.isHidden = !visible
+        editorTrailingToRoot.isActive = !visible
+        if visible { NSLayoutConstraint.activate(drawingConstraints) } else { NSLayoutConstraint.deactivate(drawingConstraints) }
+        updateMinSize()
+        // 글과 그림판의 최소 폭이 안 들어갈 만큼 좁게 줄여 둔 창만 그만큼 넓힌다(기본 크기에서는 그대로).
+        if visible, window.frame.width < window.minSize.width {
+            var frame = window.frame
+            frame.size.width = window.minSize.width
+            let screen = window.screen?.visibleFrame ?? frame
+            if frame.maxX > screen.maxX { frame.origin.x = max(screen.minX, screen.maxX - frame.width) }
+            window.setFrame(frame, display: true)
+        }
+        window.layoutIfNeeded()
+        if visible {
+            panel.canvas.ensureCanvas(covering: panel.canvas.bounds.size)
+            if !panel.canvas.hasContent, let url = attachedDrawingURL, let data = try? Data(contentsOf: url) {
+                panel.canvas.load(png: data)
+                drawingModified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
+            }
+        } else if window.firstResponder === panel.canvas {
+            window.makeFirstResponder(isPreviewing ? preview : textView)
+        }
+        updateButtons()
+    }
+
+    private func makeDrawingPanel(in root: NSView) -> DrawingPanelView {
+        let panel = DrawingPanelView()
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.isHidden = true
+        let border = NSView()
+        border.wantsLayer = true
+        border.layer?.backgroundColor = Theme.separator.cgColor
+        border.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(border)
+        // 사이드바는 겹쳐 열리므로 그림판보다 위에 있어야 한다.
+        root.addSubview(panel, positioned: .below, relativeTo: sidebar)
+        let contentTop = (window?.contentLayoutGuide as? NSLayoutGuide)?.topAnchor ?? root.topAnchor
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: contentTop),
+            panel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            panel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            border.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            border.topAnchor.constraint(equalTo: panel.topAnchor),
+            border.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            border.widthAnchor.constraint(equalToConstant: 1),
+        ])
+        // 열려 있을 때만: 글 영역 오른쪽 = 그림판 왼쪽. 둘 다 최소 폭은 지키고, 그 안에서 비율대로 나눈다.
+        drawingConstraints = [
+            editorContainer.trailingAnchor.constraint(equalTo: panel.leadingAnchor),
+            panel.widthAnchor.constraint(greaterThanOrEqualToConstant: WindowGeometry.drawingMinimumWidth),
+            editorContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: WindowGeometry.textMinimumWidthBesideDrawing),
+        ]
+        // 경계선: 끌어서 그림판 폭을 바꾼다. 두 번 누르면 반반으로.
+        let handle = SplitHandleView()
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        handle.isHidden = true
+        root.addSubview(handle, positioned: .below, relativeTo: sidebar)
+        NSLayoutConstraint.activate([
+            handle.centerXAnchor.constraint(equalTo: panel.leadingAnchor),
+            handle.topAnchor.constraint(equalTo: panel.topAnchor),
+            handle.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            handle.widthAnchor.constraint(equalToConstant: 8),
+        ])
+        handle.onDrag = { [weak self] x in self?.dragDivider(toX: x) }
+        handle.onDoubleClick = { [weak self] in self?.setDrawingRatio(0.5) }
+        splitHandle = handle
+        panel.canvas.onChange = { [weak self] in self?.drawingChanged() }
+        drawingPanel = panel
+        applyDrawingRatio(Preferences.shared.drawingRatio, panel: panel)
+        return panel
+    }
+
+    /// 지금 그림판 비율(그림판 폭 / 글 + 그림판 폭).
+    private(set) var drawingRatio: CGFloat = 0.5
+
+    private func applyDrawingRatio(_ ratio: CGFloat, panel: DrawingPanelView) {
+        drawingRatio = ratio
+        drawingRatioConstraint?.isActive = false
+        let c = panel.widthAnchor.constraint(equalTo: editorContainer.widthAnchor, multiplier: ratio / (1 - ratio))
+        // 최소 폭보다는 약하게: 창이 좁으면 최소 폭이 이긴다.
+        c.priority = .defaultHigh
+        drawingRatioConstraint = c
+        if let index = drawingConstraints.firstIndex(where: { $0.firstAttribute == .width && $0.relation == .equal }) {
+            drawingConstraints.remove(at: index)
+        }
+        drawingConstraints.append(c)
+        if isDrawingVisible { c.isActive = true }
+    }
+
+    /// 그림판 비율을 바꾸고 기억한다.
+    func setDrawingRatio(_ ratio: CGFloat) {
+        guard let panel = drawingPanel else { return }
+        let area = editorContainer.frame.width + (isDrawingVisible ? panel.frame.width : 0)
+        let clamped = area > 0 ? WindowGeometry.drawingRatio(drawingWidth: area * ratio, areaWidth: area) : ratio
+        applyDrawingRatio(clamped, panel: panel)
+        Preferences.shared.drawingRatio = clamped
+        window?.layoutIfNeeded()
+        panel.canvas.ensureCanvas(covering: panel.canvas.bounds.size)
+    }
+
+    /// 경계선을 창 안의 x 위치(root 좌표)로 끌었을 때.
+    private func dragDivider(toX x: CGFloat) {
+        guard let root = window?.contentView else { return }
+        let start = editorContainer.frame.minX
+        let area = root.bounds.maxX - start
+        setDrawingRatio(WindowGeometry.drawingRatio(drawingWidth: root.bounds.maxX - x, areaWidth: area))
+    }
+
+    private func updateMinSize() {
+        window?.minSize = NSSize(
+            width: (isDrawingVisible
+                        ? max(WindowGeometry.minimumSize.width, WindowGeometry.drawingMinimumWidth + WindowGeometry.textMinimumWidthBesideDrawing)
+                        : WindowGeometry.minimumSize.width),
+            height: WindowGeometry.minimumSize.height)
+    }
+
+    private func drawingChanged() {
+        drawingDirty = true
+        drawingSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveDrawingNow() }
+        drawingSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// 그린 것이 있으면 노트 옆 PNG 로 저장한다. 노트 파일이 아직 없으면 같이 만든다.
+    func saveDrawingNow() {
+        drawingSaveWork?.cancel()
+        drawingSaveWork = nil
+        guard !discarded, drawingDirty, let canvas = drawingPanel?.canvas else { return }
+        // 아무것도 안 그린 새 노트는 파일을 만들지 않는다.
+        if note.fileURL == nil, !canvas.hasContent { return }
+        guard let data = canvas.pngData() else { return }
+        drawingModified = NoteCenter.shared.saveAttachedDrawing(data, for: self)
+        drawingDirty = false
+        updateTitle()
     }
 
     /// 다른 편집기에서 파일을 고쳤으면(그리고 여기서 고친 게 없으면) 다시 읽는다.
     func checkExternalChange() {
+        checkExternalDrawingChange()
         guard let url = note.fileURL, !note.isDirty, !textView.hasMarkedText(),
               FileManager.default.fileExists(atPath: url.path) else { return }
         let library = NoteLibrary(folder: url.deletingLastPathComponent())
@@ -346,6 +526,24 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if isPreviewing { preview?.show(markdown: text, fontSize: CGFloat(Preferences.shared.fontSize)) }
     }
 
+    /// 다른 노트에서 보낸 글을 끝에 붙인다(실행 취소 가능).
+    func appendText(_ text: String) {
+        if textView.hasMarkedText() { textView.unmarkText() }
+        let current = textView.string
+        let full = NSRange(location: 0, length: (current as NSString).length)
+        textView.apply(TextEdit(range: full, replacement: NoteText.appending(text, to: current)), caret: full.length)
+        note.text = textView.string
+    }
+
+    /// 다른 프로그램이 붙은 그림을 바꿨으면(여기서 그린 게 없을 때) 다시 읽는다.
+    private func checkExternalDrawingChange() {
+        guard isDrawingVisible, !drawingDirty, let panel = drawingPanel, let url = attachedDrawingURL else { return }
+        let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
+        guard modified != drawingModified, let data = try? Data(contentsOf: url) else { return }
+        drawingModified = modified
+        panel.canvas.load(png: data)
+    }
+
     func documentRenamed() {
         updateTitle()
         sidebar.highlightCurrent()
@@ -355,6 +553,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func discardAndClose() {
         discarded = true
         saveWork?.cancel()
+        drawingSaveWork?.cancel()
+        drawingDirty = false
         note.fileURL = nil
         note.text = ""
         window?.close()
@@ -456,6 +656,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private func makePreview() -> PreviewView {
         let view = PreviewView(frame: .zero)
+        view.onOpenWikiLink = { [weak self] title in NoteCenter.shared.openNote(titled: title, from: self) }
         view.translatesAutoresizingMaskIntoConstraints = false
         editorContainer.addSubview(view)
         NSLayoutConstraint.activate([
@@ -492,6 +693,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         setFloating(!isFloating)
     }
 
+    @objc func toggleDrawingPanel(_ sender: Any?) {
+        setDrawingPanel(visible: !isDrawingVisible)
+        if isDrawingVisible, let canvas = drawingPanel?.canvas { window?.makeFirstResponder(canvas) }
+    }
+
     @objc func toggleNoteFormat(_ sender: Any?) {
         saveNow()
         NoteCenter.shared.setFormat(note.format.toggled, for: self)
@@ -502,8 +708,35 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updateButtons()
     }
 
+    @objc func copyAndClose(_ sender: Any?) {
+        NoteCenter.shared.copyAndClose(self)
+    }
+
+    /// ⇧⌘↩: 붙일 노트를 고르는 창을 띄운다.
+    @objc func appendToNoteAndClose(_ sender: Any?) {
+        saveNow()
+        guard !note.isBlank else { NSSound.beep(); return }
+        let current = note.fileURL?.standardizedFileURL
+        QuickOpenPanel.shared.show(mode: .pickTarget(exclude: current) { [weak self] summary in
+            guard let self else { return }
+            NoteCenter.shared.append(self, to: summary)
+        })
+    }
+
+    @objc func togglePinNote(_ sender: Any?) {
+        saveNow()
+        guard let url = note.fileURL else { NSSound.beep(); return }
+        NoteCenter.shared.setPinned(!NoteCenter.shared.isPinned(url), for: url)
+    }
+
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(copyAndClose(_:)), #selector(appendToNoteAndClose(_:)):
+            return !note.isBlank
+        case #selector(togglePinNote(_:)):
+            let pinned = note.fileURL.map { NoteCenter.shared.isPinned($0) } ?? false
+            item.title = pinned ? "고정 풀기" : "사이드바에 고정"
+            return note.fileURL != nil
         case #selector(toggleSidebar(_:)):
             item.state = isSidebarVisible ? .on : .off
         case #selector(toggleNotePreview(_:)):
@@ -511,6 +744,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return note.format == .markdown
         case #selector(toggleFloating(_:)):
             item.state = isFloating ? .on : .off
+        case #selector(toggleDrawingPanel(_:)):
+            item.state = isDrawingVisible ? .on : .off
         case #selector(toggleNoteFormat(_:)):
             item.title = note.format == .markdown ? "일반 텍스트로 바꾸기" : "마크다운으로 바꾸기"
         default:
@@ -539,4 +774,28 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var editorTextView: EditorTextView { textView }
     var sidebarView: SidebarView { sidebar }
     var editorAreaView: NSView { editorContainer }
+}
+
+/// 글과 그림판 사이의 경계선. 끌면 그림판 폭이 바뀐다.
+final class SplitHandleView: NSView {
+    /// 끄는 동안 마우스의 x(창 내용 좌표).
+    var onDrag: ((CGFloat) -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { onDoubleClick?() }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let root = window?.contentView else { return }
+        onDrag?(root.convert(event.locationInWindow, from: nil).x)
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
+    override func accessibilityLabel() -> String? { "글과 그림판 경계선" }
+    override func isAccessibilityElement() -> Bool { true }
 }

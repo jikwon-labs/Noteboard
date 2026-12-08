@@ -156,6 +156,10 @@ public enum MarkdownHTML {
             codes.append(groups[2])
             return "\u{1}\(codes.count - 1)\u{1}"
         }
+        s = replace(WikiLink.regex, in: s) { g in
+            let title = g[1].trimmingCharacters(in: .whitespaces)
+            return "<a class=\"wiki\" href=\"\(wikiURL(title))\">\(title)</a>"
+        }
         s = replace(linkRegex, in: s) { g in
             "<a href=\"\(safeURL(g[2]))\">\(g[1])</a>"
         }
@@ -164,10 +168,48 @@ public enum MarkdownHTML {
         s = replace(MarkdownHighlighter.italicStar, in: s) { g in "<em>\(g[1])</em>" }
         s = replace(MarkdownHighlighter.italicUnderscore, in: s) { g in "<em>\(g[1])</em>" }
         s = replace(MarkdownHighlighter.strike, in: s) { g in "<del>\(g[1])</del>" }
+        s = replaceTags(in: s)
         for (n, code) in codes.enumerated() {
             s = s.replacingOccurrences(of: "\u{1}\(n)\u{1}", with: "<code>\(code)</code>")
         }
         return s
+    }
+
+    /// 미리보기에서 `[[제목]]` 을 누르면 이 주소로 이동하려 하고, 앱이 가로채서 그 노트를 연다.
+    public static let wikiScheme = "noteboard-note"
+
+    static func wikiURL(_ escapedTitle: String) -> String {
+        // 이미 HTML 이스케이프된 제목을 원래대로 돌린 뒤 주소에 넣는다.
+        let raw = escapedTitle.replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+        let encoded = raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return "\(wikiScheme):\(encoded)"
+    }
+
+    /// 태그를 꾸민다. HTML 태그 속(`<a href="...">`)은 건드리지 않는다.
+    private static func replaceTags(in html: String) -> String {
+        var out = ""
+        var inTag = false
+        var chunk = ""
+        func flush() {
+            let ns = chunk as NSString
+            var last = 0
+            for r in NoteTags.ranges(inLine: chunk) {
+                out += ns.substring(with: NSRange(location: last, length: r.location - last))
+                out += "<span class=\"tag\">" + ns.substring(with: r) + "</span>"
+                last = NSMaxRange(r)
+            }
+            out += ns.substring(from: last)
+            chunk = ""
+        }
+        for ch in html {
+            if !inTag, ch == "<" { flush(); inTag = true; out.append(ch); continue }
+            if inTag { out.append(ch); if ch == ">" { inTag = false }; continue }
+            chunk.append(ch)
+        }
+        flush()
+        return out
     }
 
     private static func safeURL(_ url: String) -> String {

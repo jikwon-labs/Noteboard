@@ -8,6 +8,9 @@ final class NoteCenter {
     private(set) var library: NoteLibrary
     private(set) var summaries: [NoteSummary] = []
     private(set) var controllers: [NoteWindowController] = []
+    private(set) var drawingControllers: [DrawingWindowController] = []
+    /// "복사하고 닫기"가 쓰는 클립보드(자가 시험에서는 따로 쓴다).
+    var pasteboard: NSPasteboard = .general
     private var watcher: FolderWatcher!
     private var reloadWork: DispatchWorkItem?
 
@@ -32,6 +35,7 @@ final class NoteCenter {
             guard let self else { return }
             self.reload()
             for c in self.controllers { c.checkExternalChange() }
+            for d in self.drawingControllers { d.checkExternalChange() }
         }
         reloadWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
@@ -50,8 +54,17 @@ final class NoteCenter {
         return controller
     }
 
+    /// 새 그림: 그림판 패널을 연 새 노트 창.
+    @discardableResult
+    func newDrawing() -> NoteWindowController {
+        let controller = newNote()
+        controller.setDrawingPanel(visible: true)
+        if let canvas = controller.drawingPanel?.canvas { controller.window?.makeFirstResponder(canvas) }
+        return controller
+    }
+
     /// 마우스가 있는 화면 가운데에, 이미 창이 있으면 계단식으로.
-    private func place(_ controller: NoteWindowController) {
+    private func place(_ controller: NSWindowController) {
         guard let window = controller.window else { return }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens.first
@@ -59,7 +72,7 @@ final class NoteCenter {
         let visible = screen.visibleFrame
         let size = Preferences.shared.savedWindowSize.map { WindowGeometry.clamped($0, to: visible) }
             ?? WindowGeometry.defaultSize(screenFrame: screen.frame)
-        let occupied = controllers.compactMap { $0.window?.frame.origin }
+        let occupied = (controllers.compactMap { $0.window?.frame.origin }) + drawingControllers.compactMap { $0.window?.frame.origin }
         let origin = WindowGeometry.origin(for: size, in: visible, occupied: occupied)
         window.setFrame(NSRect(origin: origin, size: size), display: false)
     }
@@ -69,10 +82,19 @@ final class NoteCenter {
         return controllers.first { $0.note.fileURL?.standardizedFileURL.path == key }
     }
 
+    func drawingController(for url: URL) -> DrawingWindowController? {
+        let key = url.standardizedFileURL.path
+        return drawingControllers.first { $0.drawing.fileURL?.standardizedFileURL.path == key }
+    }
+
     /// 사이드바에서 노트를 골랐을 때. 이미 열려 있으면 그 창을, 지금 창이 비어 있으면 그 창에, 아니면 새 창에.
     func open(_ summary: NoteSummary, from source: NoteWindowController?, forceNewWindow: Bool = false) {
         if let existing = controller(for: summary.url) {
             existing.showAndFocus()
+            return
+        }
+        if summary.format == .drawing {
+            openDrawing(summary)
             return
         }
         guard let text = try? NoteLibrary(folder: summary.url.deletingLastPathComponent()).read(summary.url) else {
@@ -91,6 +113,91 @@ final class NoteCenter {
         place(controller)
         controllers.append(controller)
         controller.showAndFocus()
+        if summary.hasDrawing { controller.setDrawingPanel(visible: true) }
+    }
+
+    private func openDrawing(_ summary: NoteSummary) {
+        if let existing = drawingController(for: summary.url) {
+            existing.showAndFocus()
+            return
+        }
+        guard FileManager.default.fileExists(atPath: summary.url.path) else {
+            NSSound.beep()
+            reload()
+            return
+        }
+        let doc = DrawingDocument(url: summary.url, title: summary.title, created: summary.created, modified: summary.modified)
+        let controller = DrawingWindowController(drawing: doc)
+        place(controller)
+        drawingControllers.append(controller)
+        controller.showAndFocus()
+    }
+
+    /// `[[제목]]` 을 눌렀을 때: 그 제목의 노트를 열고, 없으면 그 제목으로 새 노트를 만든다.
+    func openNote(titled title: String, from source: NoteWindowController?) {
+        if let summary = WikiLink.resolve(title, in: summaries) {
+            open(summary, from: nil)
+            return
+        }
+        let doc = NoteDocument(format: .markdown)
+        doc.title = NoteNaming.sanitizedTitle(title)
+        let controller = NoteWindowController(note: doc)
+        place(controller)
+        controllers.append(controller)
+        controller.showAndFocus()
+    }
+
+    // MARK: - 고정
+
+    func isPinned(_ url: URL) -> Bool {
+        summaries.first { $0.url.standardizedFileURL == url.standardizedFileURL }?.pinned ?? libraryFor(url).isPinned(url)
+    }
+
+    func setPinned(_ pinned: Bool, for url: URL) {
+        do {
+            try libraryFor(url).setPinned(pinned, for: url)
+        } catch {
+            presentError(pinned ? "노트를 고정하지 못했습니다" : "고정을 풀지 못했습니다", error)
+        }
+        reload()
+    }
+
+    // MARK: - 보내고 닫기
+
+    /// ⌘↩: 노트 전체를 클립보드에 넣고 창을 닫는다. 노트는 그대로 남는다.
+    func copyAndClose(_ controller: NoteWindowController) {
+        controller.saveNow()
+        let text = controller.note.text
+        guard !NoteText.isBlank(text) else { NSSound.beep(); return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        controller.window?.close()
+    }
+
+    /// ⇧⌘↩: 이 노트의 글을 다른 노트 끝에 붙이고, 이 노트는 휴지통으로 보낸다.
+    func append(_ controller: NoteWindowController, to target: NoteSummary) {
+        controller.saveNow()
+        let text = controller.note.text
+        guard !NoteText.isBlank(text), target.format.isText,
+              target.url.standardizedFileURL != controller.note.fileURL?.standardizedFileURL else { NSSound.beep(); return }
+        do {
+            if let open = self.controller(for: target.url) {
+                // 열려 있는 노트는 그 창의 편집기에 붙여야 고치던 내용과 섞이지 않는다.
+                open.appendText(text)
+                open.saveNow()
+            } else {
+                try libraryFor(target.url).append(text, to: target.url)
+            }
+        } catch {
+            presentError("다른 노트에 붙이지 못했습니다", error)
+            return
+        }
+        if let url = controller.note.fileURL {
+            trash(url)
+        } else {
+            controller.discardAndClose()
+        }
+        reload()
     }
 
     // MARK: - 저장
@@ -118,6 +225,43 @@ final class NoteCenter {
         scheduleReload()
     }
 
+    /// 노트 옆에 붙은 그림 저장. 노트 파일이 아직 없으면(글을 안 쓰고 그리기만 한 경우) 빈 노트 파일을 먼저 만든다.
+    /// 저장한 그림 파일의 수정 시각을 돌려준다.
+    @discardableResult
+    func saveAttachedDrawing(_ data: Data, for controller: NoteWindowController) -> Date? {
+        let note = controller.note
+        do {
+            if note.fileURL == nil {
+                note.fileURL = try library.create(text: note.text, title: note.title, format: note.format, created: note.created)
+                note.markSaved(modificationDate: note.fileURL.flatMap { library.modificationDate(of: $0) })
+            }
+            guard let url = note.fileURL else { return nil }
+            try libraryFor(url).writeAttachedDrawing(data, for: url)
+            scheduleReload()
+            return libraryFor(url).modificationDate(of: NoteLibrary.attachedDrawingURL(for: url))
+        } catch {
+            NSLog("noteboard: 그림 저장 실패 \(error)")
+            return nil
+        }
+    }
+
+    /// 그림 노트 저장. 파일이 없으면 만든다.
+    func save(_ drawing: DrawingDocument, data: Data) {
+        do {
+            if let url = drawing.fileURL {
+                try libraryFor(url).write(data: data, to: url)
+            } else {
+                drawing.fileURL = try library.create(data: data, title: drawing.title, format: .drawing, created: drawing.created)
+            }
+            drawing.isDirty = false
+            drawing.knownModificationDate = drawing.fileURL.flatMap { library.modificationDate(of: $0) }
+        } catch {
+            NSLog("noteboard: 그림 저장 실패 \(error)")
+            return
+        }
+        scheduleReload()
+    }
+
     private func scheduleReload() {
         reloadWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.reload() }
@@ -129,6 +273,8 @@ final class NoteCenter {
     func rename(_ url: URL, to title: String) {
         let open = controller(for: url)
         open?.saveNow()
+        let openDrawing = drawingController(for: url)
+        openDrawing?.saveNow()
         do {
             let format = NoteFormat(fileExtension: url.pathExtension) ?? .markdown
             let newURL = try libraryFor(url).rename(url, title: title, format: format)
@@ -136,6 +282,11 @@ final class NoteCenter {
                 open.note.fileURL = newURL
                 open.note.title = NoteNaming.title(fromStem: newURL.deletingPathExtension().lastPathComponent)
                 open.documentRenamed()
+            }
+            if let drawing = openDrawing {
+                drawing.drawing.fileURL = newURL
+                drawing.drawing.title = NoteNaming.title(fromStem: newURL.deletingPathExtension().lastPathComponent)
+                drawing.documentRenamed()
             }
         } catch {
             presentError("제목을 바꾸지 못했습니다", error)
@@ -158,6 +309,7 @@ final class NoteCenter {
 
     func trash(_ url: URL) {
         if let open = controller(for: url) { open.discardAndClose() }
+        if let open = drawingController(for: url) { open.discardAndClose() }
         do {
             try libraryFor(url).trash(url)
         } catch {
@@ -177,6 +329,12 @@ final class NoteCenter {
         scheduleReload()
     }
 
+    func drawingWindowWillClose(_ controller: DrawingWindowController) {
+        controller.saveNow()
+        drawingControllers.removeAll { $0 === controller }
+        scheduleReload()
+    }
+
     private func finish(_ controller: NoteWindowController) {
         controller.saveNow()
         if let url = controller.note.fileURL, controller.note.isBlank {
@@ -187,12 +345,14 @@ final class NoteCenter {
     /// 앱을 끌 때.
     func flushAll() {
         for c in controllers { finish(c) }
+        for d in drawingControllers { d.saveNow() }
     }
 
     // MARK: - 저장 폴더 바꾸기
 
     func changeFolder(to folder: URL, moveExisting: Bool) {
         for c in controllers { c.saveNow() }
+        for d in drawingControllers { d.saveNow() }
         do {
             let target = NoteLibrary(folder: folder)
             try target.ensureFolder()
@@ -201,6 +361,11 @@ final class NoteCenter {
                 for c in controllers {
                     if let url = c.note.fileURL?.standardizedFileURL, let moved = mapping[url] {
                         c.note.fileURL = moved
+                    }
+                }
+                for d in drawingControllers {
+                    if let url = d.drawing.fileURL?.standardizedFileURL, let moved = mapping[url] {
+                        d.drawing.fileURL = moved
                     }
                 }
             }

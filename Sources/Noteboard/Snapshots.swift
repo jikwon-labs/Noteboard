@@ -41,6 +41,23 @@ enum Snapshots {
         let settings = SettingsWindowController(app: app)
         shots.append(("7-settings", settings.window!))
 
+        let features = NoteCenter.shared.newNote()
+        features.editorTextView.insertText(sampleFeatures, replacementRange: NSRange(location: 0, length: 0))
+        shots.append(("6-checklist-tags-links", features.window!))
+
+        let drawing = NoteCenter.shared.newDrawing()
+        drawing.editorTextView.insertText("# 화면 구상\n\n- 위: 제목\n- 가운데: 물결 두 줄\n- 오른쪽 아래: 동그라미", replacementRange: NSRange(location: 0, length: 0))
+        if let canvas = drawing.drawingPanel?.canvas {
+            drawing.window?.layoutIfNeeded()
+            canvas.ensureCanvas(covering: canvas.bounds.size)
+            drawSample(on: canvas)
+        }
+        shots.append(("8-drawing-panel", drawing.window!))
+
+        QuickOpenPanel.shared.show(mode: .open)
+        QuickOpenPanel.shared.setQuery("")
+        shots.append(("9-quick-open", QuickOpenPanel.shared.window))
+
         for (_, window) in shots {
             window.setFrameOrigin(NSPoint(x: -6000, y: 200))
             window.orderFrontRegardless()
@@ -78,9 +95,45 @@ enum Snapshots {
             let date = now.addingTimeInterval(offset)
             if let url = try? library.create(text: body, title: title, format: format, created: date) {
                 try? FileManager.default.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: url.path)
+                if title == "읽을 책" { try? library.setPinned(true, for: url) }
             }
         }
+        // 그림 노트 하나(작은 PNG).
+        let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
+            Theme.background.setFill()
+            rect.fill()
+            return true
+        }
+        if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+           let url = try? library.create(data: png, title: "화면 구상", format: .drawing, created: now.addingTimeInterval(-60 * 60 * 5)) {
+            let date = now.addingTimeInterval(-60 * 60 * 5)
+            try? FileManager.default.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: url.path)
+        }
     }
+
+    private static func drawSample(on canvas: CanvasView) {
+        func wave(_ y: CGFloat, amplitude: CGFloat) -> [NSPoint] {
+            stride(from: 20, through: 280, by: 6).map { x in NSPoint(x: x, y: y + sin(x / 24) * amplitude) }
+        }
+        canvas.pen = .init(color: CanvasView.colors[0].color, width: 4)
+        canvas.commitStroke(wave(70, amplitude: 18))
+        canvas.pen = .init(color: CanvasView.colors[1].color, width: 9)
+        canvas.commitStroke(wave(130, amplitude: 10))
+        canvas.pen = .init(color: CanvasView.colors[3].color, width: 2)
+        canvas.commitStroke((0...40).map { i in
+            let t = CGFloat(i) / 40 * .pi * 2
+            return NSPoint(x: 220 + cos(t) * 40, y: 200 + sin(t) * 26)
+        })
+    }
+
+    private static let sampleFeatures = """
+    # 이번 주 할 일 #업무
+
+    - [ ] 릴리즈 노트 쓰기
+    - [ ] [[API 메모]] 응답 형식 확인
+    - [x] 아이콘 정리
+    #회의록 은 목요일에
+    """
 
     private static let sampleMarkdown = """
     # 릴리즈 체크리스트

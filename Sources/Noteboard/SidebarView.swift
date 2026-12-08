@@ -6,6 +6,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     weak var controller: NoteWindowController?
 
     let searchField = NSSearchField()
+    private let tagButton = NSButton()
     private let tableView = SidebarTableView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "")
@@ -33,6 +34,19 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         searchField.focusRingType = .default
         searchField.font = .systemFont(ofSize: 12)
         searchField.setAccessibilityLabel("노트 검색")
+
+        // 태그 고르기: 누르면 쓰인 태그 목록이 뜨고, 고르면 검색창에 `#태그` 를 넣는다.
+        let tagImage = NSImage(systemSymbolName: "number", accessibilityDescription: "태그")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        tagButton.image = tagImage
+        tagButton.imagePosition = .imageOnly
+        tagButton.isBordered = false
+        tagButton.bezelStyle = .regularSquare
+        tagButton.contentTintColor = Theme.buttonIdle
+        tagButton.toolTip = "태그로 거르기"
+        tagButton.setAccessibilityLabel("태그로 거르기")
+        tagButton.target = self
+        tagButton.action = #selector(showTagMenu(_:))
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("note"))
         column.resizingMask = .autoresizingMask
@@ -67,7 +81,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         emptyLabel.textColor = Theme.secondaryText
         emptyLabel.alignment = .center
 
-        for v in [border, searchField, scrollView, emptyLabel] as [NSView] {
+        for v in [border, searchField, tagButton, scrollView, emptyLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -78,7 +92,11 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             border.widthAnchor.constraint(equalToConstant: 1),
 
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            searchField.trailingAnchor.constraint(equalTo: tagButton.leadingAnchor, constant: -4),
+            tagButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            tagButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            tagButton.widthAnchor.constraint(equalToConstant: 22),
+            tagButton.heightAnchor.constraint(equalToConstant: 22),
 
             scrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -133,6 +151,46 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     @objc private func searchChanged(_ sender: Any?) {
+        reload()
+    }
+
+    @objc private func showTagMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        let tags = NoteTags.allTags(in: NoteCenter.shared.summaries)
+        if tags.isEmpty {
+            let none = menu.addItem(withTitle: "태그가 없습니다. 본문에 #태그 를 써 보세요", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+        }
+        for tag in tags {
+            let item = menu.addItem(withTitle: "#\(tag.name)", action: #selector(pickTag(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tag.name
+            let count = NSAttributedString(string: "  \(tag.count)", attributes: [.foregroundColor: Theme.secondaryText,
+                                                                                .font: NSFont.systemFont(ofSize: 11)])
+            let title = NSMutableAttributedString(string: "#\(tag.name)", attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            title.append(count)
+            item.attributedTitle = title
+        }
+        if !searchField.stringValue.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "검색어 지우기", action: #selector(clearSearch(_:)), keyEquivalent: "").target = self
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func pickTag(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        filter(byTag: name)
+    }
+
+    /// 검색창을 `#태그` 하나로 바꾼다.
+    func filter(byTag name: String) {
+        searchField.stringValue = "#\(name)"
+        reload()
+    }
+
+    @objc private func clearSearch(_ sender: Any?) {
+        searchField.stringValue = ""
         reload()
     }
 
@@ -281,6 +339,8 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         menu.addItem(withTitle: "열기", action: #selector(menuOpen(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "새 창에서 열기", action: #selector(menuOpenNewWindow(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "제목 바꾸기", action: #selector(menuRename(_:)), keyEquivalent: "").target = self
+        let pinTitle = items[row].pinned ? "고정 풀기" : "맨 위에 고정"
+        menu.addItem(withTitle: pinTitle, action: #selector(menuTogglePin(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Finder에서 보기", action: #selector(menuReveal(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "휴지통으로 이동", action: #selector(menuTrash(_:)), keyEquivalent: "").target = self
@@ -300,6 +360,11 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     @objc private func menuRename(_ sender: NSMenuItem) {
         guard sender.tag < items.count else { return }
         beginRename(row: sender.tag)
+    }
+
+    @objc private func menuTogglePin(_ sender: NSMenuItem) {
+        guard sender.tag < items.count else { return }
+        NoteCenter.shared.setPinned(!items[sender.tag].pinned, for: items[sender.tag].url)
     }
 
     @objc private func menuReveal(_ sender: NSMenuItem) {
@@ -348,6 +413,8 @@ final class SidebarRowView: NSTableRowView {
 final class NoteRowCell: NSTableCellView {
     let titleField = NSTextField(labelWithString: "")
     private let subtitleField = NSTextField(labelWithString: "")
+    /// 고정한 노트는 압정, 그림 노트는 붓 모양을 제목 오른쪽에 둔다.
+    private let badge = NSImageView()
     private var isTitled = false
 
     init() {
@@ -365,9 +432,16 @@ final class NoteRowCell: NSTableCellView {
         stack.spacing = 1
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.contentTintColor = Theme.secondaryText
+        addSubview(badge)
         NSLayoutConstraint.activate([
+            badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            badge.centerYAnchor.constraint(equalTo: titleField.centerYAnchor),
+            badge.widthAnchor.constraint(equalToConstant: 12),
+            badge.heightAnchor.constraint(equalToConstant: 12),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.trailingAnchor.constraint(equalTo: badge.leadingAnchor, constant: -4),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             subtitleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -382,7 +456,13 @@ final class NoteRowCell: NSTableCellView {
         titleField.font = .systemFont(ofSize: 12.5, weight: isTitled ? .semibold : .regular)
         titleField.textColor = isTitled ? Theme.strongText : Theme.text
         subtitleField.stringValue = summary.subtitle(now: now)
-        setAccessibilityLabel("\(summary.displayTitle), \(summary.subtitle(now: now))")
+        let symbol = summary.pinned ? "pin.fill" : (summary.format == .drawing ? "scribble" : nil)
+        badge.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+            .withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
+        badge.contentTintColor = summary.pinned ? Theme.accent : Theme.secondaryText
+        badge.isHidden = symbol == nil
+        let pinned = summary.pinned ? "고정됨, " : ""
+        setAccessibilityLabel("\(pinned)\(summary.displayTitle), \(summary.subtitle(now: now))")
     }
 
     func beginEditing(title: String) {

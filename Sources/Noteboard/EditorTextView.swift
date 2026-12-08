@@ -7,6 +7,11 @@ final class EditorTextView: NSTextView {
     var placeholder = "메모를 입력하세요"
     var placeholderFont: NSFont = Theme.editorFont(13)
     weak var lineNumberRuler: NSRulerView?
+    /// `[[노트 제목]]` 을 눌렀을 때.
+    var onOpenWikiLink: ((String) -> Void)?
+    /// `[[` 자동완성 후보를 찾을 노트 목록.
+    var noteSummaries: () -> [NoteSummary] = { [] }
+    private var isCompletingLink = false
 
     /// 한글 조합 중에 누른 Esc 는 조합만 끝내고 창은 닫지 않는다.
     private var escapeWhileComposing = false
@@ -87,6 +92,132 @@ final class EditorTextView: NSTextView {
             replaceCharacters(in: range, with: "")
             didChangeText()
             setSelectedRange(NSRange(location: max(info.lineStart, caret - remove), length: 0))
+        }
+    }
+
+    // MARK: 체크리스트
+
+    /// 편집 하나를 실행 취소할 수 있게 적용한다.
+    func apply(_ edit: TextEdit, caret: Int? = nil) {
+        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+        let keep = selectedRange()
+        replaceCharacters(in: edit.range, with: edit.replacement)
+        didChangeText()
+        let length = (string as NSString).length
+        setSelectedRange(NSRange(location: min(caret ?? keep.location, length), length: 0))
+    }
+
+    /// ⇧⌘L: 지금 줄을 체크리스트로 만들거나, 이미 체크리스트면 체크를 뒤집는다.
+    @objc func toggleChecklist(_ sender: Any?) {
+        guard format == .markdown, !hasMarkedText() else { NSSound.beep(); return }
+        let caret = selectedRange().location
+        guard let edit = Checklist.toggleLine(in: string, at: caret) else { return }
+        let ns = string as NSString
+        let lineEnd = ns.lineRange(for: NSRange(location: caret, length: 0))
+        let wasPlain = Checklist.isChecked(line: ns.substring(with: lineEnd).trimmingCharacters(in: .newlines)) == nil
+        // 줄을 체크리스트로 바꾸면 커서는 붙은 기호만큼 뒤로 민다.
+        let shift = wasPlain ? (edit.replacement as NSString).length - edit.range.length : 0
+        apply(edit, caret: wasPlain ? caret + shift : caret)
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleChecklist(_:)) { return format == .markdown }
+        return super.validateMenuItem(item)
+    }
+
+    /// 화면 위치의 글자 번호. 글이 없는 곳이면 nil.
+    private func characterIndex(at point: NSPoint) -> Int? {
+        guard let lm = layoutManager, let tc = textContainer, (string as NSString).length > 0 else { return nil }
+        let origin = textContainerOrigin
+        let p = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        var fraction: CGFloat = 0
+        let glyph = lm.glyphIndex(for: p, in: tc, fractionOfDistanceThroughGlyph: &fraction)
+        let rect = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+        guard rect.insetBy(dx: -2, dy: 0).contains(p) else { return nil }
+        return lm.characterIndexForGlyph(at: glyph)
+    }
+
+    private enum ClickTarget {
+        case checkbox(Int)
+        case wikiLink(String)
+    }
+
+    private func clickTarget(at point: NSPoint) -> ClickTarget? {
+        guard format == .markdown, let index = characterIndex(at: point) else { return nil }
+        let ns = string as NSString
+        let lineRange = ns.lineRange(for: NSRange(location: index, length: 0))
+        let line = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
+        if let box = Checklist.boxRange(inLine: line), NSLocationInRange(index - lineRange.location, box) {
+            return .checkbox(index)
+        }
+        if let link = WikiLink.link(at: index - lineRange.location, in: line) {
+            return .wikiLink(link.title)
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // ⌥ 를 누르고 누르면 링크·상자도 보통 글처럼 커서를 놓는다.
+        if event.clickCount == 1, !event.modifierFlags.contains(.option), !hasMarkedText(),
+           let target = clickTarget(at: convert(event.locationInWindow, from: nil)) {
+            switch target {
+            case .checkbox(let index):
+                if let edit = Checklist.toggle(in: string, at: index) { apply(edit) }
+            case .wikiLink(let title):
+                onOpenWikiLink?(title)
+            }
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    // MARK: [[링크]] 자동완성
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        guard format == .markdown, !isCompletingLink, !hasMarkedText() else { return }
+        if WikiLink.completionRange(in: self.string, caret: selectedRange().location) != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.hasMarkedText(),
+                      WikiLink.completionRange(in: self.string, caret: self.selectedRange().location) != nil else { return }
+                self.complete(nil)
+            }
+        }
+    }
+
+    private var linkCompletionRange: NSRange? {
+        guard format == .markdown else { return nil }
+        return WikiLink.completionRange(in: string, caret: selectedRange().location)
+    }
+
+    override var rangeForUserCompletion: NSRange {
+        linkCompletionRange ?? super.rangeForUserCompletion
+    }
+
+    override func completions(forPartialWordRange charRange: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
+        guard let range = linkCompletionRange, range == charRange else {
+            return super.completions(forPartialWordRange: charRange, indexOfSelectedItem: index)
+        }
+        index.pointee = -1
+        let partial = (string as NSString).substring(with: range)
+        let found = WikiLink.completions(for: partial, in: noteSummaries())
+        return found.isEmpty ? nil : found
+    }
+
+    override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange, movement: Int, isFinal flag: Bool) {
+        isCompletingLink = true
+        defer { isCompletingLink = false }
+        let inLink = WikiLink.completionRange(in: string, caret: NSMaxRange(charRange)) == charRange
+        super.insertCompletion(word, forPartialWordRange: charRange, movement: movement, isFinal: flag)
+        // 고르면 닫는 괄호까지 넣는다(Esc 로 취소한 경우는 빼고).
+        guard flag, inLink, movement != NSCancelTextMovement, movement != NSOtherTextMovement else { return }
+        let caret = selectedRange().location
+        let ns = string as NSString
+        let hasClose = caret + 2 <= ns.length && ns.substring(with: NSRange(location: caret, length: 2)) == "]]"
+        if hasClose {
+            setSelectedRange(NSRange(location: caret + 2, length: 0))
+        } else {
+            insertText("]]", replacementRange: selectedRange())
         }
     }
 

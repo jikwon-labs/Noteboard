@@ -23,6 +23,7 @@ final class Preferences: ObservableObject {
         static let shortcuts = "shortcuts"
         static let windowWidth = "windowWidth"
         static let windowHeight = "windowHeight"
+        static let drawingRatio = "drawingRatio"
     }
 
     static let defaultFontSize: Double = 13
@@ -84,6 +85,15 @@ final class Preferences: ObservableObject {
         let stored = Dictionary(uniqueKeysWithValues: shortcuts.map { ($0.key.rawValue, $0.value) })
         if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Key.shortcuts) }
         NotificationCenter.default.post(name: .shortcutsChanged, object: nil)
+    }
+
+    /// 노트 창에서 그림판이 차지하는 비율(경계선을 끌어 바꾼 값). 처음엔 반.
+    var drawingRatio: CGFloat {
+        get {
+            let r = defaults.double(forKey: Key.drawingRatio)
+            return r > 0.05 && r < 0.95 ? CGFloat(r) : 0.5
+        }
+        set { defaults.set(Double(newValue), forKey: Key.drawingRatio) }
     }
 
     /// 사용자가 마지막으로 조절한 창 크기(사이드바 폭 제외). 없으면 화면의 1/4.
