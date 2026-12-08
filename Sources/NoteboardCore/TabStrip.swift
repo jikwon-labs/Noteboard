@@ -81,6 +81,14 @@ public struct TabStrip<ID: Hashable>: Equatable {
         return visible[(i + step + visible.count) % visible.count]
     }
 
+    /// ⌘1~⌘8 은 보이는 탭의 그 번째, ⌘9 는 마지막 보이는 탭(크롬과 같다). 그 번째 탭이 없으면 nil.
+    public func tab(number: Int) -> ID? {
+        let visible = visibleTabs
+        guard number >= 1, !visible.isEmpty else { return nil }
+        if number == 9 { return visible.last }
+        return number <= visible.count ? visible[number - 1] : nil
+    }
+
     // MARK: - 순서 바꾸기
 
     /// 탭을 index 자리로 옮긴다(옮긴 뒤 배열에서의 자리). 다른 묶음 한가운데로 들어가면 그 묶음에 들어가고,

@@ -44,6 +44,11 @@ final class NoteTabSet {
         if let next = members[strip.neighbor(step)] { select(next) }
     }
 
+    /// ⌘1~⌘9.
+    func selectTab(number: Int) {
+        if let id = strip.tab(number: number), let c = members[id] { select(c) }
+    }
+
     /// 창이 닫힐 때. 고른 탭이었으면 옆 탭을 같은 자리에 낸다.
     func remove(_ c: NoteWindowController) {
         let id = ObjectIdentifier(c)

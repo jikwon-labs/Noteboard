@@ -680,6 +680,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc func selectNextNoteTab(_ sender: Any?) { tabSet?.selectNeighbor(1) }
     @objc func selectPreviousNoteTab(_ sender: Any?) { tabSet?.selectNeighbor(-1) }
+    /// ⌘1~⌘9: 메뉴 항목의 tag 가 탭 번호.
+    @objc func selectNoteTabByNumber(_ sender: NSMenuItem) { tabSet?.selectTab(number: sender.tag) }
 
     @objc func moveNoteTabToNewWindow(_ sender: Any?) {
         let target = (sender as? NSMenuItem)?.representedObject as? NoteWindowController ?? self
@@ -1033,6 +1035,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             item.state = isDrawingVisible ? .on : .off
         case #selector(selectNextNoteTab(_:)), #selector(selectPreviousNoteTab(_:)), #selector(moveNoteTabToNewWindow(_:)):
             return (tabSet?.count ?? 1) > 1
+        case #selector(selectNoteTabByNumber(_:)):
+            guard let set = tabSet, set.count > 1 else { return false }
+            return set.strip.tab(number: item.tag) != nil
         case #selector(mergeAllNoteWindows(_:)):
             return NoteCenter.shared.tabSets.count > 1
         case #selector(toggleNoteFormat(_:)):

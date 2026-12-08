@@ -106,6 +106,14 @@ enum MainMenu {
             alt.isHidden = true
             alt.allowsKeyEquivalentWhenHidden = true
         }
+        // ⌘1~⌘8 은 그 번째 탭, ⌘9 는 마지막 탭(크롬과 같다). 메뉴에는 숨긴다.
+        for number in 1...9 {
+            let title = number == 9 ? "마지막 탭" : "\(number)번째 탭"
+            let item = window.addItem(withTitle: title, action: #selector(NoteWindowController.selectNoteTabByNumber(_:)), keyEquivalent: "\(number)")
+            item.tag = number
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+        }
         window.addItem(withTitle: "탭을 새 창으로 옮기기", action: #selector(NoteWindowController.moveNoteTabToNewWindow(_:)), keyEquivalent: "")
         window.addItem(withTitle: "모든 창을 탭으로 합치기", action: #selector(NoteWindowController.mergeAllNoteWindows(_:)), keyEquivalent: "")
         window.addItem(.separator())

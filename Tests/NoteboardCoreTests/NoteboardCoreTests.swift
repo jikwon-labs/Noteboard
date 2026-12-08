@@ -604,6 +604,21 @@ final class TabStripTests: XCTestCase {
         XCTAssertEqual(s.groups[g]?.collapsed, false, "접힌 묶음의 탭을 고르면 편다")
     }
 
+    func testTabNumberPicksVisibleTabAndNineIsLast() {
+        var s = make(["a", "b", "c", "d"])
+        XCTAssertEqual(s.tab(number: 1), "a")
+        XCTAssertEqual(s.tab(number: 3), "c")
+        XCTAssertNil(s.tab(number: 5), "없는 번째는 nil")
+        XCTAssertNil(s.tab(number: 0))
+        XCTAssertEqual(s.tab(number: 9), "d", "⌘9 는 마지막 탭")
+        let g = s.addToNewGroup("a")
+        s.addToGroup("b", g)
+        s.select("c")
+        XCTAssertTrue(s.toggleCollapsed(g))
+        XCTAssertEqual(s.tab(number: 1), "c", "접힌 묶음의 탭은 세지 않는다")
+        XCTAssertEqual(s.tab(number: 2), "d")
+    }
+
     func testCannotCollapseWhenNothingOutside() {
         var s = make(["a", "b"])
         let g = s.addToNewGroup("a")

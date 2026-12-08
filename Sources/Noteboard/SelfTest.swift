@@ -474,6 +474,10 @@ enum SelfTest {
         let allItems = menuForTabs.items.compactMap(\.submenu).flatMap(\.items)
         let newTabItem = allItems.first { $0.action == #selector(NoteWindowController.newNoteTab(_:)) }
         check(newTabItem?.keyEquivalent == "t" && newTabItem?.keyEquivalentModifierMask == [.command], "⌘T 메뉴 항목이 새 탭으로 이어진다")
+        let numberItems = allItems.filter { $0.action == #selector(NoteWindowController.selectNoteTabByNumber(_:)) }
+        check(numberItems.map(\.keyEquivalent) == (1...9).map(String.init) && numberItems.map(\.tag) == Array(1...9)
+              && numberItems.allSatisfy { $0.keyEquivalentModifierMask == [.command] && $0.allowsKeyEquivalentWhenHidden },
+              "⌘1~⌘9 메뉴 항목이 탭 번호로 이어진다")
         let tabCountBefore = center.controllers.count
         host.newNoteTab(newTabItem)
         let tab = center.controllers.last!
@@ -494,6 +498,18 @@ enum SelfTest {
         check(tab.window?.isVisible == true && host.tabSet?.selectedController === tab, "⌃Tab 으로 다음 탭")
         tab.selectNextNoteTab(nil)
         check(host.tabSet?.selectedController === host, "마지막 탭에서 ⌃Tab 하면 첫 탭으로 돈다")
+        func tabNumberItem(_ n: Int) -> NSMenuItem {
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = n
+            return item
+        }
+        host.selectNoteTabByNumber(tabNumberItem(2))
+        check(host.tabSet?.selectedController === tab && tab.window?.isVisible == true, "⌘2 로 두 번째 탭")
+        tab.selectNoteTabByNumber(tabNumberItem(1))
+        check(host.tabSet?.selectedController === host && host.window?.isVisible == true, "⌘1 로 첫 탭")
+        host.selectNoteTabByNumber(tabNumberItem(9))
+        check(host.tabSet?.selectedController === tab, "⌘9 는 마지막 탭")
+        tab.selectNoteTabByNumber(tabNumberItem(1))
 
         host.setFloating(!host.isFloating)
         check(tab.isFloating == host.isFloating, "항상 위에는 탭끼리 같이 바뀐다")
