@@ -167,9 +167,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         let summary = items[row]
         // 두 번 누르기(제목 바꾸기)와 구분하려고 아주 잠깐 기다렸다가 연다.
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            NoteCenter.shared.open(summary, from: self.controller)
-            self.highlightCurrent()
+            self?.open(summary)
         }
         pendingOpen = work
         DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 0.28), execute: work)
@@ -186,8 +184,14 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private func openSelected(forceNewWindow: Bool) {
         let row = tableView.selectedRow
         guard row >= 0, row < items.count else { return }
-        NoteCenter.shared.open(items[row], from: controller, forceNewWindow: forceNewWindow)
+        open(items[row], forceNewWindow: forceNewWindow)
+    }
+
+    /// 노트를 열고 사이드바를 닫는다(사이드바는 편집기를 덮고 있어서 고른 뒤에는 비켜 준다).
+    private func open(_ summary: NoteSummary, forceNewWindow: Bool = false) {
+        NoteCenter.shared.open(summary, from: controller, forceNewWindow: forceNewWindow)
         highlightCurrent()
+        controller?.setSidebar(visible: false)
     }
 
     private func trashSelected() {
@@ -240,17 +244,14 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             case #selector(NSResponder.cancelOperation(_:)):
                 if textView.hasMarkedText() { return false }
                 if searchField.stringValue.isEmpty {
-                    window?.performClose(nil)
+                    if let window = window as? NoteWindow { window.escapePressed(nil) } else { window?.performClose(nil) }
                 } else {
                     searchField.stringValue = ""
                     reload()
                 }
                 return true
             case #selector(NSResponder.insertNewline(_:)):
-                if !items.isEmpty {
-                    NoteCenter.shared.open(items[0], from: controller)
-                    highlightCurrent()
-                }
+                if !items.isEmpty { open(items[0]) }
                 return true
             case #selector(NSResponder.moveDown(_:)):
                 if !items.isEmpty {
@@ -288,14 +289,12 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     @objc private func menuOpen(_ sender: NSMenuItem) {
         guard sender.tag < items.count else { return }
-        NoteCenter.shared.open(items[sender.tag], from: controller)
-        highlightCurrent()
+        open(items[sender.tag])
     }
 
     @objc private func menuOpenNewWindow(_ sender: NSMenuItem) {
         guard sender.tag < items.count else { return }
-        NoteCenter.shared.open(items[sender.tag], from: controller, forceNewWindow: true)
-        highlightCurrent()
+        open(items[sender.tag], forceNewWindow: true)
     }
 
     @objc private func menuRename(_ sender: NSMenuItem) {

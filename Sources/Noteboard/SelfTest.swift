@@ -72,11 +72,18 @@ enum SelfTest {
             center.open(summary, from: b)
             check(center.controllers.count == countBefore, "이미 열린 노트를 고르면 새 창을 만들지 않는다")
         }
+        // 사이드바는 편집기 위에 겹쳐 열린다: 창과 편집 영역이 움직이지 않는다.
+        let frameBefore = b.window?.frame ?? .zero
+        let editorBefore = b.editorAreaView.frame
         b.setSidebar(visible: true)
-        let wide = b.window?.frame.width ?? 0
+        b.window?.contentView?.layoutSubtreeIfNeeded()
+        check(b.window?.frame == frameBefore, "사이드바를 열어도 창 크기·위치 그대로 (\(frameBefore) → \(b.window?.frame ?? .zero))")
+        check(b.editorAreaView.frame == editorBefore, "사이드바를 열어도 편집 영역 그대로")
+        b.window?.cancelOperation(nil)
+        check(!b.isSidebarVisible && b.window?.isVisible == true, "사이드바가 열려 있으면 Esc 는 사이드바만 닫는다")
+        b.setSidebar(visible: true)
         b.setSidebar(visible: false)
-        let narrow = b.window?.frame.width ?? 0
-        check(abs((wide - narrow) - WindowGeometry.sidebarWidth) < 1, "사이드바를 열면 창이 220pt 넓어진다 (\(wide) → \(narrow))")
+        check(b.window?.frame == frameBefore, "사이드바를 닫아도 창 크기·위치 그대로")
 
         // 7-1. 사이드바 검색: 실제 키 입력과 같은 경로(필드 편집기에 글자 넣기)로 걸러지는지.
         try? Data("장보기 목록\n우유, 계란".utf8).write(to: folder.appendingPathComponent("장보기.txt"))

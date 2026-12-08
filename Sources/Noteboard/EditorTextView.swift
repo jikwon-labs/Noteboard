@@ -23,7 +23,7 @@ final class EditorTextView: NSTextView {
             if hasMarkedText() { unmarkText() }
             return
         }
-        window?.performClose(sender)
+        if let window = window as? NoteWindow { window.escapePressed(sender) } else { window?.performClose(sender) }
     }
 
     // MARK: 목록 이어 쓰기

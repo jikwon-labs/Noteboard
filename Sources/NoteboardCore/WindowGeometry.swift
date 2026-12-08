@@ -36,23 +36,4 @@ public enum WindowGeometry {
         }
         return candidate
     }
-
-    /// 사이드바를 열 때: 편집 영역은 그 자리에 두고 왼쪽으로 사이드바 폭만큼 넓힌다.
-    /// 화면 왼쪽 끝에 닿으면 오른쪽으로 민다.
-    public static func expandedForSidebar(_ frame: CGRect, visibleFrame: CGRect, width: CGFloat = sidebarWidth) -> CGRect {
-        var f = frame
-        f.origin.x -= width
-        f.size.width += width
-        if f.minX < visibleFrame.minX { f.origin.x = visibleFrame.minX }
-        return f
-    }
-
-    /// 사이드바를 닫을 때: 왼쪽에서 사이드바 폭만큼 줄인다.
-    public static func collapsedFromSidebar(_ frame: CGRect, width: CGFloat = sidebarWidth) -> CGRect {
-        var f = frame
-        let w = min(width, max(0, f.width - minimumSize.width))
-        f.origin.x += w
-        f.size.width -= w
-        return f
-    }
 }

@@ -1,9 +1,17 @@
 import AppKit
 import NoteboardCore
 
-/// Esc 로 닫히는 노트 창.
+/// Esc 로 닫히는 노트 창. 사이드바가 열려 있으면 Esc 는 사이드바만 닫는다.
 final class NoteWindow: NSWindow {
     override func cancelOperation(_ sender: Any?) {
+        escapePressed(sender)
+    }
+
+    func escapePressed(_ sender: Any?) {
+        if let controller = windowController as? NoteWindowController, controller.isSidebarVisible {
+            controller.setSidebar(visible: false)
+            return
+        }
         performClose(sender)
     }
 }
@@ -25,8 +33,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private(set) var isFloating = false
     private var discarded = false
     private var saveWork: DispatchWorkItem?
-    private var editorLeadingToRoot: NSLayoutConstraint!
-    private var editorLeadingToSidebar: NSLayoutConstraint!
+    private var sidebarLeading: NSLayoutConstraint!
+    private var outsideClickMonitor: Any?
     private var observers: [NSObjectProtocol] = []
 
     private var sidebarButton: NSButton!
@@ -88,6 +96,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
     }
 
     // MARK: - 화면 만들기
@@ -138,23 +147,28 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func buildLayout(in window: NSWindow) {
         guard let root = window.contentView else { return }
         let contentTop = (window.contentLayoutGuide as? NSLayoutGuide)?.topAnchor ?? root.topAnchor
+        // 사이드바는 편집기 위에 겹쳐 연다(창 크기·글 위치·줄바꿈이 그대로). 그래서 편집기보다 나중에 붙인다.
         sidebar.isHidden = true
-        for v in [sidebar, editorContainer] as [NSView] {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+        shadow.shadowBlurRadius = 10
+        shadow.shadowOffset = NSSize(width: 2, height: 0)
+        sidebar.shadow = shadow
+        for v in [editorContainer, sidebar] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         editorContainer.addSubview(scrollView)
 
-        editorLeadingToRoot = editorContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor)
-        editorLeadingToSidebar = editorContainer.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor)
+        sidebarLeading = sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: -WindowGeometry.sidebarWidth)
         NSLayoutConstraint.activate([
-            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebarLeading,
             sidebar.topAnchor.constraint(equalTo: root.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             sidebar.widthAnchor.constraint(equalToConstant: WindowGeometry.sidebarWidth),
 
-            editorLeadingToRoot,
+            editorContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             editorContainer.topAnchor.constraint(equalTo: contentTop),
             editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             editorContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -363,23 +377,62 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return
         }
         isSidebarVisible = visible
-        let visibleFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? window.frame
-        let frame = visible
-            ? WindowGeometry.expandedForSidebar(window.frame, visibleFrame: visibleFrame)
-            : WindowGeometry.collapsedFromSidebar(window.frame)
-        window.minSize = NSSize(width: WindowGeometry.minimumSize.width + (visible ? WindowGeometry.sidebarWidth : 0),
-                                height: WindowGeometry.minimumSize.height)
-        sidebar.isHidden = !visible
-        editorLeadingToRoot.isActive = !visible
-        editorLeadingToSidebar.isActive = visible
-        window.setFrame(frame, display: true)
         updateButtons()
+        // 창 가운데 제목이 사이드바 경계에 걸리므로 사이드바가 열려 있는 동안은 숨긴다.
+        window.titleVisibility = visible ? .hidden : .visible
         if visible {
+            sidebar.isHidden = false
             sidebar.reload()
             if focusSearch { sidebar.focusSearch() }
-        } else if window.firstResponder is NSText || window.firstResponder === sidebar {
-            window.makeFirstResponder(isPreviewing ? preview : textView)
+            watchOutsideClicks()
+        } else {
+            stopWatchingOutsideClicks()
+            if let responder = window.firstResponder as? NSView, responder.isDescendant(of: sidebar) {
+                window.makeFirstResponder(isPreviewing ? preview : textView)
+            }
         }
+        slideSidebar(visible: visible)
+    }
+
+    /// 사이드바를 왼쪽에서 밀어 넣고 빼낸다. 동작 줄이기 설정이면 바로 바꾼다.
+    private func slideSidebar(visible: Bool) {
+        let target: CGFloat = visible ? 0 : -WindowGeometry.sidebarWidth
+        let finish = { [weak self] in
+            guard let self, !self.isSidebarVisible else { return }
+            self.sidebar.isHidden = true
+        }
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            sidebarLeading.constant = target
+            finish()
+            return
+        }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: visible ? .easeOut : .easeIn)
+            context.allowsImplicitAnimation = true
+            sidebarLeading.animator().constant = target
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }, completionHandler: finish)
+    }
+
+    /// 사이드바 바깥(편집 영역)을 누르면 사이드바를 닫는다. 누른 동작은 그대로 편집기에 간다.
+    /// 제목 표시줄은 빼다: 사이드바 버튼을 눌렀을 때 여기서 닫고 버튼이 다시 여는 일이 없게.
+    private func watchOutsideClicks() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, self.isSidebarVisible else { return event }
+            let point = event.locationInWindow
+            let inContent = point.y < window.contentLayoutRect.maxY
+            let inSidebar = self.sidebar.frame.contains(self.sidebar.superview?.convert(point, from: nil) ?? point)
+            if inContent, !inSidebar { self.setSidebar(visible: false) }
+            return event
+        }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
     }
 
     private func setPreview(_ on: Bool) {
@@ -470,9 +523,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let window else { return }
-        var size = window.frame.size
-        if isSidebarVisible { size.width -= WindowGeometry.sidebarWidth }
-        Preferences.shared.savedWindowSize = size
+        Preferences.shared.savedWindowSize = window.frame.size
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -480,10 +531,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func windowWillClose(_ notification: Notification) {
+        stopWatchingOutsideClicks()
         NoteCenter.shared.windowWillClose(self)
     }
 
     // 스냅숏 도구용
     var editorTextView: EditorTextView { textView }
     var sidebarView: SidebarView { sidebar }
+    var editorAreaView: NSView { editorContainer }
 }

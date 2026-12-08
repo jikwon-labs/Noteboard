@@ -197,17 +197,6 @@ final class GeometryTests: XCTestCase {
         let second = WindowGeometry.origin(for: size, in: visible, occupied: [first])
         XCTAssertEqual(second, CGPoint(x: 589, y: 331))
     }
-
-    func testSidebarExpandCollapse() {
-        let visible = CGRect(x: 0, y: 0, width: 1512, height: 950)
-        let frame = CGRect(x: 500, y: 300, width: 378, height: 245)
-        let wide = WindowGeometry.expandedForSidebar(frame, visibleFrame: visible)
-        XCTAssertEqual(wide, CGRect(x: 280, y: 300, width: 598, height: 245))
-        XCTAssertEqual(WindowGeometry.collapsedFromSidebar(wide), frame)
-        let atEdge = WindowGeometry.expandedForSidebar(CGRect(x: 100, y: 0, width: 378, height: 245), visibleFrame: visible)
-        XCTAssertEqual(atEdge.minX, 0)
-        XCTAssertEqual(atEdge.width, 598)
-    }
 }
 
 final class ShortcutTests: XCTestCase {
