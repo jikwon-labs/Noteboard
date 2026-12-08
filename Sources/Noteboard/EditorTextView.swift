@@ -263,7 +263,7 @@ final class EditorTextView: NSTextView {
         let origin = textContainerOrigin
         let padding = textContainer?.lineFragmentPadding ?? 0
         let attrs: [NSAttributedString.Key: Any] = [.font: placeholderFont, .foregroundColor: Theme.syntax]
-        (placeholder as NSString).draw(at: NSPoint(x: origin.x + padding + 3, y: origin.y), withAttributes: attrs)
+        (placeholder as NSString).draw(at: NSPoint(x: origin.x + padding, y: origin.y), withAttributes: attrs)
     }
 
     // 커서를 2pt 로 조금 두껍게.
