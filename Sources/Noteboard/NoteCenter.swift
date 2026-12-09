@@ -7,8 +7,12 @@ final class NoteCenter {
 
     private(set) var library: NoteLibrary
     private(set) var summaries: [NoteSummary] = []
-    private(set) var controllers: [NoteWindowController] = []
-    private(set) var drawingControllers: [DrawingWindowController] = []
+    private(set) var controllers: [NoteWindowController] = [] {
+        didSet { updateActivationPolicy() }
+    }
+    private(set) var drawingControllers: [DrawingWindowController] = [] {
+        didSet { updateActivationPolicy() }
+    }
     /// "복사하고 닫기"가 쓰는 클립보드(자가 시험에서는 따로 쓴다).
     var pasteboard: NSPasteboard = .general
     /// 자체 시험·스냅숏은 화면 밖에서 돌므로 앱을 앞으로 끌어오지 않는다(사용자 키보드 입력을 가로채지 않게).
@@ -22,6 +26,20 @@ final class NoteCenter {
         watcher = FolderWatcher { [weak self] in self?.folderChanged() }
         watcher.watch(library.folder)
         reload()
+        NotificationCenter.default.addObserver(forName: .preferencesChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.updateActivationPolicy()
+        }
+    }
+
+    /// 평소엔 메뉴바 앱(Dock·⌘Tab 에 없음)이고, 노트 창이 하나라도 열려 있으면 일반 앱으로 바꿔 ⌘Tab 으로 오갈 수 있게 한다.
+    /// macOS 는 Dock 아이콘 없이 ⌘Tab 에만 넣는 방법이 없어서 그동안 Dock 아이콘도 보인다.
+    private func updateActivationPolicy() {
+        // 자체 시험·스냅숏은 화면 밖에서 도니 Dock 에 아이콘을 띄우지 않는다.
+        guard activatesApp else { return }
+        let hasWindows = !controllers.isEmpty || !drawingControllers.isEmpty
+        let wanted: NSApplication.ActivationPolicy = hasWindows && Preferences.shared.showInAppSwitcher ? .regular : .accessory
+        guard NSApp.activationPolicy() != wanted else { return }
+        NSApp.setActivationPolicy(wanted)
     }
 
     // MARK: - 목록

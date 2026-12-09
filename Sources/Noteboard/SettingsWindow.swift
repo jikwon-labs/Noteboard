@@ -157,6 +157,13 @@ struct SettingsView: View {
             }
             Section("창") {
                 Toggle("새 창을 항상 위에 띄우기", isOn: $prefs.newWindowsFloat)
+                Toggle(isOn: $prefs.showInAppSwitcher) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("노트가 열려 있으면 ⌘Tab 에 보이기")
+                        Text("열려 있는 동안 Dock 아이콘도 함께 보입니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             Section {
                 ForEach(ShortcutAction.allCases, id: \.self) { action in

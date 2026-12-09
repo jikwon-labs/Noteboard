@@ -25,6 +25,7 @@ final class Preferences: ObservableObject {
         static let windowHeight = "windowHeight"
         static let drawingRatio = "drawingRatio"
         static let sidebarWidth = "sidebarWidth"
+        static let showInAppSwitcher = "showInAppSwitcher"
     }
 
     static let defaultFontSize: Double = 13
@@ -57,6 +58,14 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(newWindowsFloat, forKey: Key.newWindowsFloat) }
     }
 
+    /// 노트 창이 열려 있는 동안 ⌘Tab(과 Dock)에 앱을 보인다.
+    @Published var showInAppSwitcher: Bool {
+        didSet {
+            defaults.set(showInAppSwitcher, forKey: Key.showInAppSwitcher)
+            NotificationCenter.default.post(name: .preferencesChanged, object: nil)
+        }
+    }
+
     @Published private(set) var shortcuts: [ShortcutAction: Shortcut]
 
     private init() {
@@ -69,6 +78,7 @@ final class Preferences: ObservableObject {
         let size = defaults.double(forKey: Key.fontSize)
         fontSize = size == 0 ? Self.defaultFontSize : size
         newWindowsFloat = defaults.object(forKey: Key.newWindowsFloat) as? Bool ?? true
+        showInAppSwitcher = defaults.object(forKey: Key.showInAppSwitcher) as? Bool ?? true
         var loaded: [ShortcutAction: Shortcut] = [:]
         if let data = defaults.data(forKey: Key.shortcuts),
            let stored = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
