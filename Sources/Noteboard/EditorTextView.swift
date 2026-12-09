@@ -52,6 +52,7 @@ final class EditorTextView: NSTextView {
         switch ListContinuation.onNewline(currentLine: info.text) {
         case .insert(let continuation):
             insertText(continuation, replacementRange: selectedRange())
+            renumberList()
         case .clearLine:
             let range = NSRange(location: info.lineStart, length: info.contentsEnd - info.lineStart)
             if shouldChangeText(in: range, replacementString: "") {
@@ -75,6 +76,7 @@ final class EditorTextView: NSTextView {
             replaceCharacters(in: at, with: "  ")
             didChangeText()
             setSelectedRange(NSRange(location: caret + 2, length: 0))
+            renumberList()
         }
     }
 
@@ -92,7 +94,27 @@ final class EditorTextView: NSTextView {
             replaceCharacters(in: range, with: "")
             didChangeText()
             setSelectedRange(NSRange(location: max(info.lineStart, caret - remove), length: 0))
+            renumberList()
         }
+    }
+
+    /// 커서가 있는 번호 목록을 단계별로 다시 번호 매긴다(Enter·Tab·Shift+Tab 뒤).
+    private func renumberList() {
+        let caret = selectedRange().location
+        let edits = OrderedList.renumber(string, around: caret)
+        guard let firstEdit = edits.first, let lastEdit = edits.last else { return }
+        let span = NSRange(location: firstEdit.range.location, length: NSMaxRange(lastEdit.range) - firstEdit.range.location)
+        let local = edits.reversed().reduce((string as NSString).substring(with: span)) { text, edit in
+            TextEdit(range: NSRange(location: edit.range.location - span.location, length: edit.range.length),
+                     replacement: edit.replacement).applied(to: text)
+        }
+        guard shouldChangeText(in: span, replacementString: local) else { return }
+        replaceCharacters(in: span, with: local)
+        didChangeText()
+        // 커서 앞에서 숫자 자릿수가 바뀐 만큼 커서를 옮긴다(9. → 10.).
+        let shift = edits.filter { NSMaxRange($0.range) <= caret }
+            .reduce(0) { $0 + ($1.replacement as NSString).length - $1.range.length }
+        setSelectedRange(NSRange(location: caret + shift, length: 0))
     }
 
     // MARK: 체크리스트

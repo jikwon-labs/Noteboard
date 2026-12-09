@@ -44,6 +44,24 @@ enum SelfTest {
         a.editorTextView.insertNewline(nil)
         check(a.editorTextView.string.hasSuffix("- 하나\n"), "빈 항목에서 Enter 를 치면 기호가 지워진다")
 
+        // 3-1. 번호 목록: Tab 으로 들어가면 1 부터, Shift+Tab 으로 나오면 위 번호를 잇는다.
+        let list = center.newNote()
+        let tv = list.editorTextView
+        tv.insertText("1. 안정성", replacementRange: NSRange(location: 0, length: 0))
+        tv.insertNewline(nil)
+        tv.insertTab(nil)
+        tv.insertText("11월", replacementRange: tv.selectedRange())
+        check(tv.string == "1. 안정성\n  1. 11월", "Tab 으로 들어간 번호는 1 부터: \(tv.string.debugDescription)")
+        tv.insertNewline(nil)
+        tv.insertBacktab(nil)
+        tv.insertText("구매", replacementRange: tv.selectedRange())
+        check(tv.string == "1. 안정성\n  1. 11월\n2. 구매", "Shift+Tab 으로 나온 번호는 위 번호를 잇는다: \(tv.string.debugDescription)")
+        tv.undoManager?.removeAllActions()
+        tv.selectAll(nil)
+        tv.insertText("", replacementRange: tv.selectedRange())
+        list.window?.close()
+        check(files().count == 1, "번호 시험 노트는 비우고 닫으면 남지 않는다: \(files())")
+
         // 4. 제목 바꾸기 → 파일 이름이 바뀐다.
         if let url = a.note.fileURL {
             center.rename(url, to: "회의 메모")

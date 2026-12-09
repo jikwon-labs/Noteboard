@@ -181,6 +181,32 @@ final class ListContinuationTests: XCTestCase {
     }
 }
 
+final class OrderedListTests: XCTestCase {
+    func testIndentedItemsStartAtOne() {
+        let text = "1. 안정성\n  2. 11월\n2. 구매 이탈\n  3. 결제\n  4. 상세\n"
+        XCTAssertEqual(OrderedList.renumbered(text, around: 10),
+                       "1. 안정성\n  1. 11월\n2. 구매 이탈\n  1. 결제\n  2. 상세\n")
+    }
+
+    func testOutdentContinuesParent() {
+        // Shift+Tab 으로 나온 항목은 위 단계 번호를 잇고, 그 뒤 항목도 따라 밀린다.
+        let text = "1. 하나\n  1. 가\n2. 나\n2. 둘"
+        XCTAssertEqual(OrderedList.renumbered(text, around: 0), "1. 하나\n  1. 가\n2. 나\n3. 둘")
+    }
+
+    func testKeepsTopLevelStartAndStopsAtBlankLine() {
+        let text = "5. 다섯\n7. 여섯\n\n9. 다른 목록"
+        XCTAssertEqual(OrderedList.renumbered(text, around: 0), "5. 다섯\n6. 여섯\n\n9. 다른 목록")
+        XCTAssertEqual(OrderedList.renumber("그냥 문장\n3. 셋", around: 0), [])
+    }
+
+    func testBulletBreaksCountAndWidthChange() {
+        XCTAssertEqual(OrderedList.renumbered("1. a\n  - b\n  3. c\n2. d", around: 0), "1. a\n  - b\n  1. c\n2. d")
+        let nine = (1...9).map { "\($0). x" }.joined(separator: "\n") + "\n9. y"
+        XCTAssertTrue(OrderedList.renumbered(nine, around: 0).hasSuffix("\n10. y"))
+    }
+}
+
 final class GeometryTests: XCTestCase {
     func testDefaultSizeIsQuarterOfScreen() {
         let size = WindowGeometry.defaultSize(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982))
