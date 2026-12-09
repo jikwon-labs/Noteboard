@@ -170,6 +170,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         scrollView.hasVerticalRuler = true
         scrollView.rulersVisible = true
         scrollView.automaticallyAdjustsContentInsets = false
+        // ⌘F 찾기 막대를 아래에 붙인다. 위에 두면 막대가 열리고 닫힐 때마다 글 전체가 아래위로 밀린다.
+        scrollView.findBarPosition = .belowContent
     }
 
     private func buildLayout(in window: NSWindow) {
