@@ -119,6 +119,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(check)
         menu.addItem(.separator())
 
+        let shortcuts = NSMenuItem(title: "단축키 보기", action: #selector(AppDelegate.showShortcuts(_:)), keyEquivalent: "/")
+        shortcuts.target = app
+        menu.addItem(shortcuts)
         let settings = NSMenuItem(title: "설정…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: ",")
         settings.target = app
         menu.addItem(settings)

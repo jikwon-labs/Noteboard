@@ -207,6 +207,20 @@ final class OrderedListTests: XCTestCase {
     }
 }
 
+final class ShortcutGuideTests: XCTestCase {
+    func testShowsCurrentCustomShortcuts() {
+        let custom = Shortcut(keyCode: 40, key: "k", option: true, control: true)
+        let sections = ShortcutGuide.sections { $0 == .newNote ? custom : $0.defaultShortcut }
+        let rows = sections.flatMap { $0.rows }
+        XCTAssertEqual(rows.first { $0.title == "새 노트" }?.keys, "⌃⌥K")
+        // 설정에서 바꿀 수 있는 단축키는 모두 목록에 나온다.
+        for action in ShortcutAction.allCases where action != .newNote {
+            XCTAssertTrue(rows.contains { $0.keys == action.defaultShortcut.display }, "\(action) 이 목록에 없다")
+        }
+        XCTAssertTrue(rows.contains { $0.keys == ShortcutGuide.showGuideKeys })
+    }
+}
+
 final class GeometryTests: XCTestCase {
     func testDefaultSizeIsQuarterOfScreen() {
         let size = WindowGeometry.defaultSize(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982))

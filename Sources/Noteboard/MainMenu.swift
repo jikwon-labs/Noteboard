@@ -120,6 +120,10 @@ enum MainMenu {
         window.addItem(withTitle: "노트 창 모두 앞으로", action: #selector(AppDelegate.bringAllToFront(_:)), keyEquivalent: "")
         add(window, to: main)
 
+        let help = NSMenu(title: "도움말")
+        help.addItem(withTitle: "단축키 보기", action: #selector(AppDelegate.showShortcuts(_:)), keyEquivalent: "/")
+        add(help, to: main)
+
         applyShortcuts(to: main)
         return main
     }

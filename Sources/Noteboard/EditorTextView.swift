@@ -5,6 +5,8 @@ import NoteboardCore
 final class EditorTextView: NSTextView {
     var format: NoteFormat = .markdown
     var placeholder = "메모를 입력하세요"
+    /// 안내 문구 뒤에 더 흐리게 붙이는 단축키 보기 안내.
+    var placeholderHint = "  ·  \(ShortcutGuide.showGuideKeys) 단축키"
     var placeholderFont: NSFont = Theme.editorFont(13)
     weak var lineNumberRuler: NSRulerView?
     /// `[[노트 제목]]` 을 눌렀을 때.
@@ -285,7 +287,11 @@ final class EditorTextView: NSTextView {
         let origin = textContainerOrigin
         let padding = textContainer?.lineFragmentPadding ?? 0
         let attrs: [NSAttributedString.Key: Any] = [.font: placeholderFont, .foregroundColor: Theme.syntax]
-        (placeholder as NSString).draw(at: NSPoint(x: origin.x + padding, y: origin.y), withAttributes: attrs)
+        let text = NSMutableAttributedString(string: placeholder, attributes: attrs)
+        var hintAttrs = attrs
+        hintAttrs[.foregroundColor] = Theme.syntax.withAlphaComponent(0.55)
+        text.append(NSAttributedString(string: placeholderHint, attributes: hintAttrs))
+        text.draw(at: NSPoint(x: origin.x + padding, y: origin.y))
     }
 
     // 커서를 2pt 로 조금 두껍게.

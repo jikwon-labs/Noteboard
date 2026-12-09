@@ -62,6 +62,30 @@ enum SelfTest {
         list.window?.close()
         check(files().count == 1, "번호 시험 노트는 비우고 닫으면 남지 않는다: \(files())")
 
+        // 3-2. ⌘/ 단축키 보기: 메뉴에 있고, 누를 때마다 열고 닫는다.
+        let guideItem = MainMenu.build().items.compactMap(\.submenu).flatMap(\.items)
+            .first { $0.action == #selector(AppDelegate.showShortcuts(_:)) }
+        check(guideItem?.keyEquivalent == "/" && guideItem?.keyEquivalentModifierMask == .command, "도움말 메뉴에 단축키 보기 ⌘/")
+        app.showShortcuts(nil)
+        check(ShortcutGuidePanel.shared.window.isVisible, "단축키 보기를 누르면 창이 뜬다")
+        app.showShortcuts(nil)
+        check(!ShortcutGuidePanel.shared.window.isVisible, "한 번 더 누르면 닫힌다")
+
+        // 3-3. ⌘F 찾기 막대는 글 아래에 붙는다(위에 붙으면 열고 닫을 때마다 글이 밀린다).
+        let finder = center.newNote()
+        let findItem = NSMenuItem()
+        findItem.tag = NSTextFinder.Action.showFindInterface.rawValue
+        finder.editorTextView.performFindPanelAction(findItem)
+        if let scroll = finder.editorTextView.enclosingScrollView, let bar = scroll.findBarView {
+            scroll.layoutSubtreeIfNeeded()
+            let barTop = scroll.convert(bar.frame, from: bar.superview).minY
+            check(scroll.isFindBarVisible && barTop > scroll.bounds.midY,
+                  "찾기 막대는 글 아래에 붙는다 (막대 위쪽 \(barTop), 높이 \(scroll.bounds.height))")
+        } else {
+            check(false, "⌘F 로 찾기 막대가 뜬다")
+        }
+        finder.window?.close()
+
         // 4. 제목 바꾸기 → 파일 이름이 바뀐다.
         if let url = a.note.fileURL {
             center.rename(url, to: "회의 메모")

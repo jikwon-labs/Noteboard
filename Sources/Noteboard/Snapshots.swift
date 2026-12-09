@@ -119,6 +119,18 @@ enum Snapshots {
         QuickOpenPanel.shared.setQuery("")
         shots.append(("9-quick-open", QuickOpenPanel.shared.window))
 
+        ShortcutGuidePanel.shared.toggle()
+        shots.append(("10-shortcuts", ShortcutGuidePanel.shared.window))
+
+        let find = NoteCenter.shared.newNote()
+        find.editorTextView.insertText((1...20).map { "\($0)번째 줄 회의 메모" }.joined(separator: "\n"), replacementRange: NSRange(location: 0, length: 0))
+        find.editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        find.editorTextView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        let showFind = NSMenuItem()
+        showFind.tag = NSTextFinder.Action.showFindInterface.rawValue
+        find.editorTextView.performFindPanelAction(showFind)
+        shots.append(("11-find-bar", find.window!))
+
         for (_, window) in shots {
             window.setFrameOrigin(NSPoint(x: -6000, y: 200))
             window.orderFrontRegardless()

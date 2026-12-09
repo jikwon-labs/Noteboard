@@ -143,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings?.show()
     }
 
+    @objc func showShortcuts(_ sender: Any?) {
+        ShortcutGuidePanel.shared.toggle()
+    }
+
     @objc func openStorageFolder(_ sender: Any?) {
         NSWorkspace.shared.open(NoteCenter.shared.library.folder)
     }
