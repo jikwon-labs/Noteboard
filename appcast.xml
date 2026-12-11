@@ -3,13 +3,13 @@
   <channel>
     <title>noteboard</title>
     <item>
-      <title>noteboard 1.2.0</title>
-      <pubDate>Wed, 09 Dec 2026 07:02:39 +0000</pubDate>
-      <sparkle:version>20</sparkle:version>
-      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+      <title>noteboard 1.2.1</title>
+      <pubDate>Fri, 11 Dec 2026 01:40:51 +0000</pubDate>
+      <sparkle:version>23</sparkle:version>
+      <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>feat: ⌘/ 로 단축키 모아 보기 창 열기(도움말·메뉴바 메뉴, 빈 노트 안내)</li><li>fix: ⌘F 찾기 막대를 아래에 붙여 열고 닫을 때 글이 밀리지 않게</li><li>feat: 노트 창이 열려 있으면 ⌘Tab 에 보이게(설정에서 끌 수 있음)</li><li>fix: 번호 목록에서 Tab 으로 들어간 항목은 1 부터, 빠져나온 항목은 위 번호를 이어서 매기기</li></ul>]]></description>
-      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/854177436" sparkle:edSignature="InU3YGSGMCsqWXDXY6F67zlLFiyFdepvmM/7imCVGMJXGJnaKw8HYjtKMHXjngIoFAW6zEIzcwddfUMvHBfWDw==" length="1750343" type="application/octet-stream"/>
+      <description><![CDATA[<ul><li>feat: 제목 표시줄 버튼 말풍선에 단축키 같이 보여 주기</li></ul>]]></description>
+      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/863204820" sparkle:edSignature="i2wDbvHFJu/ZK6On+cnmvhHNCNZb7eYKwi4TK7Hq3zDf8mAAxmg76rXCLsWpcu9Ovw44FhPb2iFw0H1cmy8mBA==" length="1752466" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
