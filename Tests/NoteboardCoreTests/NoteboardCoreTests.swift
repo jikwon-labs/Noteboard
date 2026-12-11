@@ -219,6 +219,15 @@ final class ShortcutGuideTests: XCTestCase {
         }
         XCTAssertTrue(rows.contains { $0.keys == ShortcutGuide.showGuideKeys })
     }
+
+    func testButtonTipShowsKeys() {
+        let preview = ShortcutAction.togglePreview.defaultShortcut.display
+        XCTAssertEqual(ShortcutGuide.tip("미리보기", keys: preview), "미리보기 (⇧⌘P)")
+        // 버튼 말풍선에 쓰는 고정 단축키도 단축키 보기 목록과 같아야 한다.
+        let rows = ShortcutGuide.sections { $0.defaultShortcut }.flatMap { $0.rows }
+        XCTAssertEqual(rows.first { $0.title == "그림판" }?.keys, ShortcutGuide.drawingKeys)
+        XCTAssertEqual(rows.first { $0.title == "마크다운 · 텍스트 바꾸기" }?.keys, ShortcutGuide.formatKeys)
+    }
 }
 
 final class GeometryTests: XCTestCase {

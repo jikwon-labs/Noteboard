@@ -305,7 +305,6 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         formatButton.layer?.cornerRadius = 4
         formatButton.layer?.borderWidth = 1
         formatButton.layer?.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
-        formatButton.toolTip = "포맷 바꾸기 (마크다운 / 텍스트)"
         formatButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             formatButton.widthAnchor.constraint(equalToConstant: 32),
@@ -314,8 +313,20 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         window.addTitlebarAccessoryViewController(accessory([sidebarButton], attribute: .leading, width: 30))
         window.addTitlebarAccessoryViewController(accessory([formatButton, previewButton, drawingButton, pinButton], attribute: .trailing, width: 126))
+        updateToolTips()
         let barHeight = window.frame.height - window.contentLayoutRect.height
         if barHeight > 0 { tabStripHeight.constant = barHeight }
+    }
+
+    /// 제목 표시줄 버튼 말풍선에 단축키를 붙인다. 설정에서 단축키를 바꾸면 다시 부른다.
+    func updateToolTips() {
+        guard sidebarButton != nil else { return }
+        let shortcut = { (action: ShortcutAction) in Preferences.shared.shortcut(action).display }
+        sidebarButton.toolTip = ShortcutGuide.tip("사이드바", keys: shortcut(.toggleSidebar))
+        previewButton.toolTip = ShortcutGuide.tip("미리보기", keys: shortcut(.togglePreview))
+        pinButton.toolTip = ShortcutGuide.tip("항상 위에", keys: shortcut(.toggleFloating))
+        drawingButton.toolTip = ShortcutGuide.tip("그림판", keys: ShortcutGuide.drawingKeys)
+        formatButton.toolTip = ShortcutGuide.tip("포맷 바꾸기 (마크다운 / 텍스트)", keys: ShortcutGuide.formatKeys)
     }
 
     // MARK: - 노트 내용

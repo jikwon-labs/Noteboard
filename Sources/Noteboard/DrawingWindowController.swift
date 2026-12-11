@@ -68,6 +68,7 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
         accessory.view = stack
         accessory.layoutAttribute = .trailing
         window.addTitlebarAccessoryViewController(accessory)
+        updateToolTips()
 
         canvas.onChange = { [weak self] in self?.canvasChanged() }
         if let url = drawing.fileURL, let data = try? Data(contentsOf: url) {
@@ -82,6 +83,11 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
 
     private func updateTitle() {
         window?.title = drawing.displayTitle
+    }
+
+    /// 항상 위에 버튼 말풍선에 단축키를 붙인다. 설정에서 단축키를 바꾸면 다시 부른다.
+    func updateToolTips() {
+        pinButton.toolTip = ShortcutGuide.tip("항상 위에", keys: Preferences.shared.shortcut(.toggleFloating).display)
     }
 
     private func updatePin() {

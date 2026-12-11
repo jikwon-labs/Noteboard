@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observers.append(NotificationCenter.default.addObserver(forName: .shortcutsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.registerHotKey()
             MainMenu.applyShortcuts()
+            NoteCenter.shared.controllers.forEach { $0.updateToolTips() }
+            NoteCenter.shared.drawingControllers.forEach { $0.updateToolTips() }
         })
 
         updater.onWillRelaunch = { [weak self] in self?.skipQuitConfirmation = true }

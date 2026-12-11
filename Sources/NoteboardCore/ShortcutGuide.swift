@@ -13,6 +13,14 @@ public enum ShortcutGuide {
     }
 
     public static let showGuideKeys = "⌘/"
+    /// 설정에서 바꿀 수 없는 단축키 중 제목 표시줄 버튼에도 쓰는 것.
+    public static let drawingKeys = "⌘D"
+    public static let formatKeys = "⇧⌘M"
+
+    /// 버튼에 마우스를 올리면 뜨는 말풍선 글: `미리보기 (⇧⌘P)`.
+    public static func tip(_ title: String, keys: String) -> String {
+        "\(title) (\(keys))"
+    }
 
     public static func sections(current: (ShortcutAction) -> Shortcut) -> [Section] {
         func key(_ action: ShortcutAction) -> String { current(action).display }
@@ -40,10 +48,10 @@ public enum ShortcutGuide {
             Section(title: "편집", rows: [
                 Row(title: "체크리스트", keys: "⇧⌘L"),
                 Row(title: "MD 미리보기", keys: key(.togglePreview)),
-                Row(title: "마크다운 · 텍스트 바꾸기", keys: "⇧⌘M"),
+                Row(title: "마크다운 · 텍스트 바꾸기", keys: formatKeys),
                 Row(title: "찾기 · 찾아 바꾸기", keys: "⌘F · ⌥⌘F"),
                 Row(title: "서식 없이 붙여넣기", keys: "⌥⇧⌘V"),
-                Row(title: "그림판", keys: "⌘D"),
+                Row(title: "그림판", keys: drawingKeys),
             ]),
             Section(title: "목록", rows: [
                 Row(title: "다음 항목 · 빈 항목이면 목록 끝", keys: "↩"),
