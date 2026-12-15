@@ -3,13 +3,13 @@
   <channel>
     <title>noteboard</title>
     <item>
-      <title>noteboard 1.2.2</title>
-      <pubDate>Tue, 15 Dec 2026 05:12:54 +0000</pubDate>
-      <sparkle:version>27</sparkle:version>
-      <sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>
+      <title>noteboard 1.3.0</title>
+      <pubDate>Tue, 15 Dec 2026 05:29:50 +0000</pubDate>
+      <sparkle:version>30</sparkle:version>
+      <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>fix: 미리보기에서 표가 글자 그대로 나오지 않고 칸이 나뉜 표로 보이게</li><li>docs: README 를 v1.2.1 기준으로 고치고 예시 노트 화면 넣기</li></ul>]]></description>
-      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/883417846" sparkle:edSignature="Y/FHfdc8aCLBmZjSDjVGlmgqpd4JMBQOICGoIMiOdl0o9jnq1/DRG0gk2XgAq7mT982lXgJAZsjL5JxLXK1ICg==" length="1757146" type="application/octet-stream"/>
+      <description><![CDATA[<ul><li>feat: 앱을 다시 켜면 끄기 전에 쓰던 창을 그대로 열기</li></ul>]]></description>
+      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/883476600" sparkle:edSignature="sK8ya/bwMN3gNbdNqFcXPjDw5t7EHtJb55WqbUFf5ItP5KMdnmdTTVAhHMO09NkFScwMR/YTj30VrJNYP6avAQ==" length="1804993" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
