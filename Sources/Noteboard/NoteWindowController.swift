@@ -361,6 +361,21 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
     }
 
+    /// 다시 켤 때 되살릴 이 노트의 상태.
+    var sessionTab: SessionState.Tab {
+        .init(cursor: textView.selectedRange().location, previewing: isPreviewing, drawingVisible: isDrawingVisible)
+    }
+
+    /// 저장해 둔 상태로 되돌린다. 창 크기를 정한 다음에 부른다(커서 자리로 스크롤하려면 줄바꿈이 정해져야 한다).
+    func restore(_ tab: SessionState.Tab) {
+        if tab.drawingVisible { setDrawingPanel(visible: true) }
+        window?.layoutIfNeeded()
+        let cursor = NSRange(location: min(max(tab.cursor, 0), (textView.string as NSString).length), length: 0)
+        textView.setSelectedRange(cursor)
+        textView.scrollRangeToVisible(cursor)
+        if tab.previewing, note.format == .markdown { setPreview(true) }
+    }
+
     private func updateTitle() {
         let title = note.displayTitle
         guard window?.title != title || tabStrip.tabs.isEmpty else { return }

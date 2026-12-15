@@ -1,7 +1,7 @@
 import Foundation
 
 /// 탭 묶음(크롬의 탭 그룹) 하나의 이름·색·접힘.
-public struct TabGroupInfo: Equatable, Sendable {
+public struct TabGroupInfo: Equatable, Codable, Sendable {
     public var name: String
     /// 묶음 색 번호(0 ..< TabStrip.colorCount).
     public var color: Int
@@ -29,6 +29,16 @@ public struct TabStrip<ID: Hashable>: Equatable {
     public init(_ first: ID) {
         tabs = [first]
         selected = first
+    }
+
+    /// 순서·묶음·고른 탭은 그대로 두고 탭의 이름표만 바꾼다(창 구성을 저장하고 되살릴 때). 새 이름표도 서로 달라야 한다.
+    public func mapIDs<T: Hashable>(_ transform: (ID) -> T) -> TabStrip<T> {
+        var out = TabStrip<T>(transform(selected))
+        out.tabs = tabs.map(transform)
+        for (id, group) in groupOf { out.groupOf[transform(id)] = group }
+        out.groups = groups
+        out.nextGroupID = nextGroupID
+        return out
     }
 
     public func group(of id: ID) -> Int? { groupOf[id] }
@@ -215,3 +225,6 @@ public struct TabStrip<ID: Hashable>: Equatable {
         return (0..<Self.colorCount).first { !used.contains($0) } ?? groups.count % Self.colorCount
     }
 }
+
+extension TabStrip: Codable where ID: Codable {}
+extension TabStrip: Sendable where ID: Sendable {}

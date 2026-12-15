@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController?
     private var observers: [NSObjectProtocol] = []
     /// 업데이트 설치로 다시 시작하거나 맥을 끌 때는 종료 확인을 묻지 않는다.
-    private var skipQuitConfirmation = false
+    var skipQuitConfirmation = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let dir = ProcessInfo.processInfo.environment["NOTEBOARD_SNAPSHOT_DIR"] {
@@ -43,10 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         LoginItem.enableOnFirstLaunchIfInstalled()
 
-        // 로그인 때 자동으로 켜진 게 아니면(직접 실행) 새 노트를 하나 띄운다.
-        if !launchedAsLoginItem() {
-            NoteCenter.shared.newNote()
-        }
+        openFirstWindows(asLoginItem: launchedAsLoginItem())
+    }
+
+    /// 끄기 전에 쓰던 창을 다시 연다(업데이트, 종료, 맥 재시동). 되살릴 창이 없으면 새 노트를 하나 띄우는데,
+    /// 로그인 때 자동으로 켜진 경우에는 띄우지 않는다. 로그인 때는 다른 앱의 입력을 가로채지 않게 앞으로 나서지 않는다.
+    func openFirstWindows(asLoginItem: Bool) {
+        if NoteCenter.shared.restoreLastSession(activate: !asLoginItem) { return }
+        if !asLoginItem { NoteCenter.shared.newNote() }
     }
 
     func setUpForSnapshots() {
@@ -109,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         NoteCenter.shared.flushAll()
+        NoteCenter.shared.saveSession()
     }
 
     // MARK: - 메뉴 동작

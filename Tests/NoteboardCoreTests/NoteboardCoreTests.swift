@@ -776,3 +776,58 @@ final class TabStripTests: XCTestCase {
         XCTAssertTrue(s.groups.isEmpty)
     }
 }
+
+final class SessionStateTests: XCTestCase {
+    /// a, [b, c](접힘), d 에서 d 를 고른 창.
+    func makeWindow() -> SessionState.Window {
+        var strip = TabStrip("/n/a.md")
+        for p in ["/n/b.md", "/n/c.md", "/n/d.txt"] { strip.append(p) }
+        let g = strip.addToNewGroup("/n/b.md", name: "배포")
+        strip.addToGroup("/n/c.md", g)
+        strip.toggleCollapsed(g)
+        let tabs = Dictionary(uniqueKeysWithValues: strip.tabs.map { ($0, SessionState.Tab(cursor: 3)) })
+        return .init(frame: CGRect(x: 10, y: 20, width: 400, height: 300), floating: true, strip: strip, tabs: tabs)
+    }
+
+    func testRoundTrip() throws {
+        let state = SessionState(windows: [makeWindow()],
+                                 drawings: [.init(path: "/n/그림.png", frame: CGRect(x: 1, y: 2, width: 300, height: 200), floating: false)])
+        let back = try JSONDecoder().decode(SessionState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(back, state)
+        XCTAssertEqual(back.windows[0].strip.groups.values.first, TabGroupInfo(name: "배포", color: 0, collapsed: true))
+    }
+
+    func testKeepingDropsMissingNotes() {
+        let window = makeWindow()
+        let kept = window.keeping { $0 != "/n/d.txt" }
+        XCTAssertEqual(kept?.strip.tabs, ["/n/a.md", "/n/b.md", "/n/c.md"])
+        XCTAssertEqual(kept?.strip.selected, "/n/a.md")
+        XCTAssertNil(kept?.tabs["/n/d.txt"])
+        XCTAssertNil(window.keeping { _ in false })
+    }
+
+    func testMapIDsKeepsStructureAndNewGroupNumbers() {
+        var s = TabStrip("a")
+        s.append("b")
+        let g = s.addToNewGroup("a")
+        var mapped = s.mapIDs { $0 + "!" }
+        XCTAssertEqual(mapped.tabs, ["a!", "b!"])
+        XCTAssertEqual(mapped.selected, "b!")
+        XCTAssertEqual(mapped.group(of: "a!"), g)
+        XCTAssertNotEqual(mapped.addToNewGroup("b!"), g)
+    }
+
+    func testRestoredFrame() {
+        let main = CGRect(x: 0, y: 0, width: 1500, height: 900)
+        let side = CGRect(x: 1500, y: 0, width: 1000, height: 800)
+        let inside = CGRect(x: 1600, y: 100, width: 400, height: 300)
+        XCTAssertEqual(WindowGeometry.restoredFrame(inside, visibleFrames: [main, side]), inside)
+        // 일부만 걸쳐 둔 창은 그대로 둔다.
+        let partly = CGRect(x: 1300, y: 100, width: 400, height: 300)
+        XCTAssertEqual(WindowGeometry.restoredFrame(partly, visibleFrames: [main]), partly)
+        // 모니터를 뺐으면 남은 화면 안으로 옮기고, 화면보다 크면 줄인다.
+        XCTAssertEqual(WindowGeometry.restoredFrame(inside, visibleFrames: [main]), CGRect(x: 1100, y: 100, width: 400, height: 300))
+        XCTAssertEqual(WindowGeometry.restoredFrame(CGRect(x: 5000, y: 0, width: 2000, height: 1200), visibleFrames: [main]), main)
+        XCTAssertEqual(WindowGeometry.restoredFrame(inside, visibleFrames: []), inside)
+    }
+}

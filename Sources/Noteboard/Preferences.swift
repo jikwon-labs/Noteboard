@@ -26,6 +26,8 @@ final class Preferences: ObservableObject {
         static let drawingRatio = "drawingRatio"
         static let sidebarWidth = "sidebarWidth"
         static let showInAppSwitcher = "showInAppSwitcher"
+        static let session = "session"
+        static let testSession = "testSession"
     }
 
     static let defaultFontSize: Double = 13
@@ -118,6 +120,18 @@ final class Preferences: ObservableObject {
             defaults.set(newValue?.width ?? 0, forKey: Key.windowWidth)
             defaults.set(newValue?.height ?? 0, forKey: Key.windowHeight)
         }
+    }
+
+    /// 실행 인자로 저장 폴더를 덮어쓴 시험 실행은 따로 적는다(설치된 앱의 창 구성을 덮어쓰지 않게).
+    private var sessionKey: String {
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        return arguments[Key.storageFolder] == nil ? Key.session : Key.testSession
+    }
+
+    /// 앱을 끌 때 열려 있던 창들.
+    var lastSession: SessionState? {
+        get { defaults.data(forKey: sessionKey).flatMap { try? JSONDecoder().decode(SessionState.self, from: $0) } }
+        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: sessionKey) }
     }
 
     /// 사용자가 끌어서 정한 사이드바 폭. 없으면 기본 폭.

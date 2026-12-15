@@ -12,6 +12,16 @@ final class NoteTabSet {
         members[ObjectIdentifier(first)] = first
     }
 
+    /// 저장해 둔 탭 구성을 그대로 되살린다. strip 의 탭마다 노트가 하나씩 있어야 한다.
+    init(restoring saved: TabStrip<String>, notes: [String: NoteWindowController]) {
+        strip = saved.mapIDs { ObjectIdentifier(notes[$0]!) }
+        for path in saved.tabs {
+            let c = notes[path]!
+            members[ObjectIdentifier(c)] = c
+            c.tabSet = self
+        }
+    }
+
     /// 탭 순서대로.
     var controllers: [NoteWindowController] { strip.tabs.compactMap { members[$0] } }
     var selectedController: NoteWindowController? { members[strip.selected] }

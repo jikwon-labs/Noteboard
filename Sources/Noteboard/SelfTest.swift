@@ -5,6 +5,106 @@ import NoteboardCore
 /// `NOTEBOARD_SELFTEST=1 Noteboard -storageFolder <빈 시험 폴더>` (scripts/selftest.sh)
 enum SelfTest {
     static func run(app: AppDelegate) {
+        switch ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"] {
+        case "session-save": runSessionSave(app: app)
+        case "session-restore": runSessionRestore(app: app)
+        default: runAll(app: app)
+        }
+    }
+
+    // MARK: - 껐다 켜기(프로세스 둘로 나눠 돌린다: 하나는 창을 열고 끄고, 다음 하나는 켜서 확인한다)
+
+    private static let longText = (1...200).map { "\($0)번째 줄" }.joined(separator: "\n")
+
+    /// 시험 창 자리. 기본 자리(화면 가운데)와 다르게 둔다.
+    private static func sessionFrame(_ step: CGFloat) -> NSRect {
+        let screen = NSScreen.screens.first?.visibleFrame ?? .zero
+        return NSRect(x: screen.minX + 40 + step, y: screen.minY + 40 + step, width: 430, height: 310)
+    }
+
+    private static func runSessionSave(app: AppDelegate) {
+        app.setUpForSnapshots()
+        let center = NoteCenter.shared
+        center.activatesApp = false
+        Preferences.shared.lastSession = nil
+        func write(_ text: String, in c: NoteWindowController) {
+            c.editorTextView.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        }
+        // 뒤 창: 탭 넷(글, 묶음에 든 미리보기, 지워질 노트, 빈 탭). 빈 탭을 고른 채로 끈다.
+        let a = center.newNote()
+        a.window?.setFrame(sessionFrame(0), display: false)
+        write(longText, in: a)
+        a.editorTextView.setSelectedRange(NSRange(location: 500, length: 0))
+        let b = center.newTab(in: a)
+        write("# 묶음에 든 노트", in: b)
+        b.toggleNotePreview(nil)
+        let gone = center.newTab(in: a)
+        write("지워질 노트", in: gone)
+        if let set = a.tabSet {
+            let g = set.addToNewGroup(b)
+            set.rename(g, to: "배포")
+            set.setColor(g, 5)
+        }
+        _ = center.newTab(in: a)
+        a.setFloating(false)
+        // 앞 창: 0.5초 자동 저장을 기다리지 않고 바로 끈다.
+        let front = center.newNote()
+        front.window?.setFrame(sessionFrame(120), display: false)
+        write("방금 쓴 글", in: front)
+        front.setDrawingPanel(visible: true)
+
+        // 업데이트로 다시 켜질 때처럼 묻지 않고 진짜로 끈다.
+        app.skipQuitConfirmation = true
+        NSApp.terminate(nil)
+    }
+
+    private static func runSessionRestore(app: AppDelegate) {
+        app.setUpForSnapshots()
+        let center = NoteCenter.shared
+        center.activatesApp = false
+        var failed = false
+        func check(_ ok: Bool, _ what: String) {
+            print((ok ? "ok   " : "FAIL ") + what)
+            if !ok { failed = true }
+        }
+        // 꺼져 있는 동안 노트 하나를 지운다.
+        for note in center.library.list() where note.body == "지워질 노트" { try? FileManager.default.removeItem(at: note.url) }
+        app.openFirstWindows(asLoginItem: false)
+        func find(_ text: String) -> NoteWindowController? { center.controllers.first { $0.note.text == text } }
+        let a = find(longText), b = find("# 묶음에 든 노트"), front = find("방금 쓴 글")
+        check(center.controllers.count == 3 && a != nil && b != nil && front != nil,
+              "다시 켜면 쓰던 노트만 열린다(빈 탭과 지운 노트는 빠진다): \(center.controllers.map(\.note.displayTitle))")
+        check(front?.window?.frame == sessionFrame(120) && a?.window?.frame == sessionFrame(0), "창 자리와 크기가 그대로다")
+        check(front?.isDrawingVisible == true && a?.isDrawingVisible == false, "열어 둔 그림판도 다시 열린다")
+        check(center.tabSets.first?.selectedController === front && center.tabSets.count == 2, "앞에 있던 창이 앞에 온다")
+        if let a, let b, let set = a.tabSet {
+            check(set.controllers.count == 2 && set.controllers.first === a && b.tabSet === set, "탭 순서가 그대로다")
+            let g = set.group(of: b)
+            check(g.flatMap { set.strip.groups[$0] } == TabGroupInfo(name: "배포", color: 5), "묶음 이름과 색이 그대로다")
+            check(a.tabStripView.tabs.count == 2, "탭 막대에도 그려진다")
+            check(a.editorTextView.selectedRange().location == 500, "커서가 있던 자리에 온다")
+            check(b.isPreviewing && !a.isPreviewing, "미리보기로 보던 노트는 미리보기로 열린다")
+            check(!a.isFloating && !b.isFloating && front?.isFloating == Preferences.shared.newWindowsFloat, "항상 위에 상태가 그대로다")
+            check([a, b].filter { $0.window?.isVisible == true }.count == 1 && set.selectedController?.window?.isVisible == true,
+                  "창마다 고른 탭 하나만 보인다")
+            set.select(a)
+            a.window?.contentView?.layoutSubtreeIfNeeded()
+            check(a.editorTextView.visibleRect.minY > 0, "긴 노트는 커서 자리로 스크롤돼 있다")
+        }
+
+        // 창을 다 닫고 끄면 다음에는 되살릴 창이 없다: 직접 켜면 새 노트, 로그인 때는 아무것도 안 뜬다.
+        for c in center.controllers { c.window?.close() }
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        app.openFirstWindows(asLoginItem: true)
+        check(center.controllers.isEmpty, "창을 다 닫고 껐으면 로그인 때 아무 창도 안 뜬다")
+        app.openFirstWindows(asLoginItem: false)
+        check(center.controllers.count == 1 && center.controllers.first?.note.isPristine == true, "창을 다 닫고 껐으면 직접 켤 때 새 노트가 뜬다")
+        Preferences.shared.lastSession = nil
+        print(failed ? "SELFTEST(껐다 켜기) FAILED" : "SELFTEST(껐다 켜기) PASSED")
+        exit(failed ? 1 : 0)
+    }
+
+    private static func runAll(app: AppDelegate) {
         app.setUpForSnapshots()
         let center = NoteCenter.shared
         center.activatesApp = false

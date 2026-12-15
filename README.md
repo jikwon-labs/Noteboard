@@ -63,7 +63,7 @@
 - 탭을 오른쪽 클릭하면 묶음에 넣기·빼기, 새 창으로 옮기기, 다른 탭 닫기. 묶음 이름표를 누르면 접고 펴고, 오른쪽 클릭하면 이름·색 바꾸기와 묶음 풀기.
 - 윈도우 메뉴의 "모든 창을 탭으로 합치기"로 창을 한데 모은다.
 - 같은 창의 탭은 항상 위에 상태를 같이 쓰고, 사이드바는 탭마다 따로 연다.
-- `⌥⇧N` 은 그대로 따로 뜬 새 창이고, 앱을 다시 켜면 탭 구성은 기억하지 않는다.
+- `⌥⇧N` 은 그대로 따로 뜬 새 창이다.
 
 ### 그림판
 
@@ -97,6 +97,14 @@
 <img src="docs/readme/shortcuts.png" alt="단축키 모아 보기 창" width="668">
 
 `⌘/` 또는 도움말 메뉴·메뉴바 메뉴의 "단축키 보기". 설정에서 바꾼 단축키는 바꾼 값으로 보인다. 다시 `⌘/` 나 `Esc` 로 닫는다.
+
+### 다시 켜면 쓰던 창 그대로
+
+업데이트로 다시 켜지거나, `⌘Q` 로 껐다 켜거나, 맥을 재시동해도 끄기 전에 열려 있던 창이 그대로 열린다.
+
+- 창 자리와 크기, 탭 순서와 묶음, 고른 탭, 커서 자리, 미리보기·그림판·항상 위에 상태를 기억한다. 사이드바는 닫힌 채로 열린다.
+- 아무것도 안 쓴 노트와 그사이 지우거나 옮긴 노트는 빠진다. 모니터를 빼서 화면 밖이 된 창은 남은 화면 안으로 옮긴다.
+- 되살릴 창이 없으면 새 노트 하나로 시작한다. 로그인할 때 자동으로 켜진 경우에는 아무 창도 띄우지 않는다.
 
 ### 메뉴바 아이콘과 Dock
 
@@ -134,7 +142,7 @@ macOS 15 이상, Xcode 16 이상(Swift 6 툴체인).
 ```bash
 swift build
 swift test                 # 화면과 무관한 로직(NoteboardCore) 시험
-scripts/selftest.sh        # 실제 창으로 저장·제목 변경·포맷 전환·외부 수정·휴지통·체크리스트·링크·태그·고정·보내고 닫기·그림판 흐름 시험
+scripts/selftest.sh        # 실제 창으로 저장·제목 변경·포맷 전환·외부 수정·휴지통·체크리스트·링크·태그·고정·보내고 닫기·그림판·껐다 켜기 흐름 시험
 scripts/snapshots.sh       # 창을 화면 밖에 그려 build/snapshots/*.png 로 저장(디자인 비교용)
 scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 공증 + build/Noteboard.zip)
 ```
@@ -143,7 +151,7 @@ scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 �
 
 구조:
 
-- `Sources/NoteboardCore` — 파일 이름 규칙, 저장 폴더(고정 태그 포함), 날짜 표시, 검색, 마크다운 꾸밈·미리보기 HTML, 목록 이어 쓰기·번호 다시 매기기, 체크리스트, 태그·노트 링크, 탭 막대 배치, 창 크기 계산, 단축키 표기와 단축키 보기 목록.
+- `Sources/NoteboardCore` — 파일 이름 규칙, 저장 폴더(고정 태그 포함), 날짜 표시, 검색, 마크다운 꾸밈·미리보기 HTML, 목록 이어 쓰기·번호 다시 매기기, 체크리스트, 태그·노트 링크, 탭 막대 배치, 다시 켤 때 되살릴 창 구성, 창 크기 계산, 단축키 표기와 단축키 보기 목록.
 - `Sources/Noteboard` — AppKit 앱. 창(`NoteWindowController`, 탭 `NoteTabSet`·`TabStripView`), 편집기(`EditorTextView`, `LineNumberRulerView`, `MarkdownStyler`), 사이드바, 빠른 열기(`QuickOpenPanel`), 단축키 보기(`ShortcutGuidePanel`), 그림판(`DrawingPanelView`, `CanvasView`, 따로 있는 PNG 용 `DrawingWindowController`), 메뉴바, 설정(SwiftUI), 전역 단축키(Carbon), Sparkle.
 
 ## 배포

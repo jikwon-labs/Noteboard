@@ -55,4 +55,25 @@ public enum WindowGeometry {
         }
         return candidate
     }
+
+    /// 저장해 둔 창 자리를 지금 모니터에 맞춘다. 제목 표시줄을 잡을 수 있으면 그대로 두고,
+    /// 화면 밖이면(모니터를 뺐을 때 등) 가장 많이 겹치는 화면, 없으면 첫 화면 안으로 옮긴다.
+    public static func restoredFrame(_ frame: CGRect, visibleFrames: [CGRect]) -> CGRect {
+        let bar = CGRect(x: frame.minX, y: frame.maxY - 28, width: frame.width, height: 28)
+        let reachable = visibleFrames.contains {
+            let part = $0.intersection(bar)
+            return !part.isNull && part.width >= 80 && part.height >= 14
+        }
+        if reachable { return frame }
+        func overlap(_ screen: CGRect) -> CGFloat {
+            let part = screen.intersection(frame)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        guard var screen = visibleFrames.first else { return frame }
+        for other in visibleFrames.dropFirst() where overlap(other) > overlap(screen) { screen = other }
+        let size = clamped(frame.size, to: screen)
+        return CGRect(x: min(max(frame.minX, screen.minX), screen.maxX - size.width),
+                      y: min(max(frame.minY, screen.minY), screen.maxY - size.height),
+                      width: size.width, height: size.height)
+    }
 }

@@ -185,13 +185,11 @@ final class NoteCenter {
             openDrawing(summary)
             return
         }
-        guard let text = try? NoteLibrary(folder: summary.url.deletingLastPathComponent()).read(summary.url) else {
+        guard let note = document(for: summary) else {
             NSSound.beep()
             reload()
             return
         }
-        let note = NoteDocument(url: summary.url, title: summary.title, format: summary.format, text: text,
-                                    created: summary.created, modified: summary.modified)
         if !forceNewWindow, let source, source.note.isPristine {
             source.load(note)
             source.showAndFocus()
@@ -208,6 +206,12 @@ final class NoteCenter {
         }
         controller.showAndFocus()
         if summary.hasDrawing { controller.setDrawingPanel(visible: true) }
+    }
+
+    private func document(for summary: NoteSummary) -> NoteDocument? {
+        guard let text = try? libraryFor(summary.url).read(summary.url) else { return nil }
+        return NoteDocument(url: summary.url, title: summary.title, format: summary.format, text: text,
+                            created: summary.created, modified: summary.modified)
     }
 
     private func openDrawing(_ summary: NoteSummary) {
@@ -440,6 +444,94 @@ final class NoteCenter {
     func flushAll() {
         for c in controllers { finish(c) }
         for d in drawingControllers { d.saveNow() }
+    }
+
+    // MARK: - 쓰던 창 되살리기
+
+    /// 지금 열린 창들. 파일이 없는 빈 노트는 뺀다.
+    private func currentSession() -> SessionState {
+        func savedPath(_ url: URL?) -> String? {
+            guard let path = url?.standardizedFileURL.path, FileManager.default.fileExists(atPath: path) else { return nil }
+            return path
+        }
+        let windows = tabSets.compactMap { set -> SessionState.Window? in
+            guard let shown = set.selectedController, let frame = shown.window?.frame else { return nil }
+            var strip = set.strip
+            var paths: [ObjectIdentifier: String] = [:]
+            var tabs: [String: SessionState.Tab] = [:]
+            for c in set.controllers {
+                if let path = savedPath(c.note.fileURL) {
+                    paths[ObjectIdentifier(c)] = path
+                    tabs[path] = c.sessionTab
+                } else if strip.remove(ObjectIdentifier(c)) == nil {
+                    return nil
+                }
+            }
+            return .init(frame: frame, floating: shown.isFloating, strip: strip.mapIDs { paths[$0]! }, tabs: tabs)
+        }
+        let drawings = drawingControllers.compactMap { d -> SessionState.Drawing? in
+            guard let path = savedPath(d.drawing.fileURL), let frame = d.window?.frame else { return nil }
+            return .init(path: path, frame: frame, floating: d.isFloating)
+        }
+        return SessionState(windows: windows, drawings: drawings)
+    }
+
+    /// 열린 창들을 적어 둔다. 글을 다 저장한 뒤에 부른다.
+    func saveSession() {
+        Preferences.shared.lastSession = currentSession()
+    }
+
+    /// 지난번에 쓰던 창들을 다시 연다. 하나도 못 열면 false.
+    /// 여는 도중에 앱이 죽어도 다음번에는 빈 창으로 켜지게, 기록을 지우고 연 다음 다시 적는다.
+    func restoreLastSession(activate: Bool) -> Bool {
+        guard let session = Preferences.shared.lastSession, !session.isEmpty else { return false }
+        Preferences.shared.lastSession = nil
+        restore(session, activate: activate)
+        saveSession()
+        return !controllers.isEmpty || !drawingControllers.isEmpty
+    }
+
+    private func restore(_ session: SessionState, activate: Bool) {
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        for saved in session.drawings {
+            let url = URL(fileURLWithPath: saved.path)
+            guard let summary = libraryFor(url).summary(for: url), summary.format == .drawing else { continue }
+            let controller = DrawingWindowController(drawing: DrawingDocument(
+                url: summary.url, title: summary.title, created: summary.created, modified: summary.modified))
+            controller.setFloating(saved.floating)
+            controller.window?.setFrame(WindowGeometry.restoredFrame(saved.frame, visibleFrames: screens), display: false)
+            drawingControllers.append(controller)
+            controller.window?.orderFront(nil)
+        }
+        var front: NoteWindowController?
+        // 뒤에 있던 창부터 내면 겹친 순서가 그대로 된다.
+        for saved in session.windows.reversed() {
+            var notes: [String: NoteWindowController] = [:]
+            for path in saved.strip.tabs {
+                let url = URL(fileURLWithPath: path)
+                guard let summary = libraryFor(url).summary(for: url), summary.format.isText,
+                      let note = document(for: summary) else { continue }
+                notes[path] = NoteWindowController(note: note)
+            }
+            guard let window = saved.keeping({ notes[$0] != nil }) else { continue }
+            let set = NoteTabSet(restoring: window.strip, notes: notes)
+            let frame = WindowGeometry.restoredFrame(window.frame, visibleFrames: screens)
+            for path in window.strip.tabs {
+                guard let controller = notes[path] else { continue }
+                controller.setFloating(window.floating)
+                controller.window?.setFrame(frame, display: false)
+                if let tab = window.tabs[path] { controller.restore(tab) }
+                controllers.append(controller)
+            }
+            set.refresh()
+            set.selectedController?.window?.orderFront(nil)
+            front = set.selectedController
+        }
+        if activate, let front {
+            front.showAndFocus()
+        } else if activate {
+            drawingControllers.last?.showAndFocus()
+        }
     }
 
     // MARK: - 저장 폴더 바꾸기

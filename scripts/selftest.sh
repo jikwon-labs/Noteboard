@@ -7,3 +7,8 @@ swift build
 BIN="$(swift build --show-bin-path)"
 DIR="$(mktemp -d)/notes"
 NOTEBOARD_SELFTEST=1 "$BIN/Noteboard" -storageFolder "$DIR"
+
+# 껐다 켜기: 창을 열어 둔 채 끄고, 새로 켠 앱이 그대로 되살리는지 본다.
+DIR="$(mktemp -d)/notes"
+NOTEBOARD_SELFTEST=session-save "$BIN/Noteboard" -storageFolder "$DIR"
+NOTEBOARD_SELFTEST=session-restore "$BIN/Noteboard" -storageFolder "$DIR"
