@@ -1,7 +1,7 @@
 import Foundation
 
 /// 미리보기용 마크다운 → HTML. 노트에 자주 쓰는 문법만 다룬다:
-/// 제목, 목록(중첩·번호·체크박스), 인용, 코드 블록, 가로줄, 굵게·기울임·취소선·코드·링크.
+/// 제목, 목록(중첩·번호·체크박스), 인용, 표, 코드 블록, 가로줄, 굵게·기울임·취소선·코드·링크.
 /// 문단 안의 줄바꿈은 그대로 줄바꿈으로 보여 준다(메모라서).
 public enum MarkdownHTML {
     public static func render(_ text: String) -> String {
@@ -85,6 +85,20 @@ public enum MarkdownHTML {
                 html += renderList(items[...])
                 continue
             }
+            if i + 1 < lines.endIndex, let aligns = tableAlignments(lines[i + 1]) {
+                let header = tableCells(line)
+                if header.count == aligns.count {
+                    flushParagraph()
+                    i += 2
+                    var rows: [[String]] = []
+                    while i < lines.endIndex, isTableRow(lines[i]) {
+                        rows.append(tableCells(lines[i]))
+                        i += 1
+                    }
+                    html += renderTable(header: header, aligns: aligns, rows: rows)
+                    continue
+                }
+            }
             paragraph.append(trimmed)
             i += 1
         }
@@ -137,6 +151,62 @@ public enum MarkdownHTML {
         html += first.ordered ? "</ol>\n" : "</ul>\n"
         if idx < items.endIndex { html += renderList(items[idx...]) }
         return html
+    }
+
+    // MARK: - 표
+
+    /// 구분 줄(`| --- | :-: |`)이면 칸마다의 정렬("" 이면 기본 정렬). 구분 줄이 아니면 nil.
+    private static func tableAlignments(_ line: String) -> [String]? {
+        guard line.contains("|"), match(tableDelimiterRegex, line) != nil else { return nil }
+        return tableCells(line).map { cell in
+            switch (cell.hasPrefix(":"), cell.hasSuffix(":")) {
+            case (true, true): return "center"
+            case (false, true): return "right"
+            case (true, false): return "left"
+            case (false, false): return ""
+            }
+        }
+    }
+
+    /// 표 본문은 `|` 가 있는 줄까지. 인용·목록·제목·코드 블록이 시작되면 표가 끝난다.
+    private static func isTableRow(_ line: String) -> Bool {
+        line.contains("|") && match(fenceRegex, line) == nil && match(headingRegex, line) == nil
+            && match(quoteRegex, line) == nil && listItem(line) == nil
+    }
+
+    /// 줄을 `|` 로 나눈다. 양 끝의 `|` 는 테두리로 보고, `\|` 는 칸 안의 글자로 둔다.
+    private static func tableCells(_ line: String) -> [String] {
+        var cells: [String] = []
+        var cell = ""
+        var escaped = false
+        for ch in line.trimmingCharacters(in: .whitespaces) {
+            if ch == "|", !escaped {
+                cells.append(cell)
+                cell = ""
+                continue
+            }
+            if ch == "|" { cell.removeLast() }
+            cell.append(ch)
+            escaped = ch == "\\" && !escaped
+        }
+        // 줄 끝이 `|` 면 남은 조각이 없다. 줄 앞이 `|` 면 첫 조각이 빈 칸이다.
+        if !cell.isEmpty { cells.append(cell) }
+        if line.trimmingCharacters(in: .whitespaces).hasPrefix("|") { cells.removeFirst() }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func renderTable(header: [String], aligns: [String], rows: [[String]]) -> String {
+        func row(_ cells: [String], _ tag: String) -> String {
+            // 칸이 모자라면 빈 칸으로 채우고, 넘치면 버린다.
+            let columns = aligns.enumerated().map { n, align in
+                let style = align.isEmpty ? "" : " style=\"text-align: \(align)\""
+                return "<\(tag)\(style)>" + (n < cells.count ? inline(cells[n]) : "") + "</\(tag)>"
+            }
+            return "<tr>" + columns.joined() + "</tr>\n"
+        }
+        var html = "<div class=\"table\"><table>\n<thead>\n" + row(header, "th") + "</thead>\n"
+        if !rows.isEmpty { html += "<tbody>\n" + rows.map { row($0, "td") }.joined() + "</tbody>\n" }
+        return html + "</table></div>\n"
     }
 
     // MARK: - 줄 안의 꾸밈
@@ -251,6 +321,7 @@ public enum MarkdownHTML {
     private static let quoteRegex = try! NSRegularExpression(pattern: #"^(\s*>\s?)(.*)$"#)
     private static let bulletRegex = try! NSRegularExpression(pattern: #"^(\s*)[-*+]\s+(\[([ xX])\]\s+)?(.*)$"#)
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
+    private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
     private static let codeRegex = try! NSRegularExpression(pattern: #"(`+)(.+?)\1"#)
     private static let linkRegex = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]*)\)"#)
     private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>])\bhttps?://[^\s<]+"#)

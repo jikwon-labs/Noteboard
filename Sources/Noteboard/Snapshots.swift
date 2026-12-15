@@ -39,6 +39,11 @@ enum Snapshots {
         preview.toggleNotePreview(nil)
         shots.append(("3-preview", preview.window!))
 
+        let previewTable = NoteCenter.shared.newNote()
+        previewTable.editorTextView.insertText(sampleTable, replacementRange: NSRange(location: 0, length: 0))
+        previewTable.toggleNotePreview(nil)
+        shots.append(("3-preview-table", previewTable.window!))
+
         let tabs = NoteCenter.shared.newNote()
         if let api = NoteCenter.shared.summaries.first(where: { $0.title == "릴리즈 체크리스트" }) {
             NoteCenter.shared.open(api, from: tabs)
@@ -217,6 +222,18 @@ enum Snapshots {
 
     배포 전에 `appcast.xml` 위치 확인
     참고: [Sparkle 문서](https://sparkle-project.org/documentation/)
+    """
+
+    private static let sampleTable = """
+    점검 결과를 심각도로 나눴다.
+    | 심각도 | 건수 | 예 |
+    | --- | ---: | --- |
+    | 치명 | 1 | `submitOpenAlert` |
+    | 높음 | 1 | **회원번호**로 묶기 |
+    | 낮음 | 17 | 문구 정리 |
+
+    **고칠 순서**
+    1. 회원 확인에 실패하면 바로 멈추기
     """
 
     private static let samplePlain = """

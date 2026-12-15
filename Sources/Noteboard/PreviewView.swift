@@ -76,6 +76,10 @@ final class PreviewView: NSView, WKNavigationDelegate {
         pre { background: rgba(255,255,255,0.05); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
         pre code { background: none; padding: 0; }
         blockquote { margin: 0.4em 0; padding: 0 0 0 10px; border-left: 2px solid #3A3A3E; color: #8E8E93; }
+        .table { overflow-x: auto; margin: 0.6em 0; }
+        table { border-collapse: collapse; }
+        th, td { border: 1px solid #3A3A3E; padding: 4px 10px; text-align: left; vertical-align: top; word-break: keep-all; }
+        th { color: #F5F5F7; font-weight: 600; background: rgba(255,255,255,0.05); }
         hr { border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 0.8em 0; }
         ::selection { background: rgba(226,166,88,0.35); }
         </style></head><body>

@@ -335,6 +335,40 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(html.contains("<script>"))
     }
 
+    func testHTMLTable() {
+        let html = MarkdownHTML.render("""
+        윗글
+        | 심각도 | 건수 |
+        | --- | ---: |
+        | **치명** | 1 |
+        | a \\| b |
+        아랫글
+        """)
+        XCTAssertEqual(html, """
+        <p>윗글</p>
+        <div class="table"><table>
+        <thead>
+        <tr><th>심각도</th><th style="text-align: right">건수</th></tr>
+        </thead>
+        <tbody>
+        <tr><td><strong>치명</strong></td><td style="text-align: right">1</td></tr>
+        <tr><td>a | b</td><td style="text-align: right"></td></tr>
+        </tbody>
+        </table></div>
+        <p>아랫글</p>
+
+        """)
+        // 양 끝의 | 가 없어도 표.
+        XCTAssertTrue(MarkdownHTML.render("a | b\n:-: | ---\n1 | 2").contains("<th style=\"text-align: center\">a</th><th>b</th>"))
+    }
+
+    func testHTMLNotTable() {
+        // 구분 줄이 없거나 칸 수가 다르거나 코드 블록 안이면 표가 아니다.
+        for text in ["| a | b |\n| c | d |", "| a | b |\n| --- |", "a\n---", "```\n| a |\n| - |\n```"] {
+            XCTAssertFalse(MarkdownHTML.render(text).contains("<table>"), text)
+        }
+    }
+
     func testHTMLBlocksUnsafeLinks() {
         XCTAssertTrue(MarkdownHTML.render("[x](javascript:alert(1))").contains("href=\"#\""))
         XCTAssertTrue(MarkdownHTML.render("주소 https://example.com/a_b_c 끝").contains("<a href=\"https://example.com/a_b_c\">"))
