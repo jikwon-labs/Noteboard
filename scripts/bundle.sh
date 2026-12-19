@@ -1,6 +1,7 @@
 #!/bin/bash
 # release 빌드 후 build/Noteboard.app 번들을 만든다(Sparkle.framework 포함).
-# Developer ID 인증서가 키체인에 있으면 그걸로 서명하고, NOTARIZE=1 이면 공증까지 해서 build/Noteboard.zip 을 만든다.
+# Developer ID 인증서가 키체인에 있으면 그걸로 서명하고, NOTARIZE=1 이면 공증까지 해서 build/Noteboard.dmg 를 만든다.
+# DMG=1 이면 공증 없이 build/Noteboard.dmg 만 만든다(배포 스크립트의 빠른 확인용).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -85,6 +86,19 @@ else
 fi
 echo "built $APP ($VERSION, build $BUILD)"
 
+# 배포용 디스크 이미지: 앱과 응용 프로그램 폴더 바로가기를 넣는다. Developer ID 가 있으면 이미지도 서명한다.
+DMG_PATH=build/Noteboard.dmg
+make_dmg() {
+  local stage
+  stage="$(mktemp -d)"
+  ditto "$APP" "$stage/Noteboard.app"
+  ln -s /Applications "$stage/Applications"
+  rm -f "$DMG_PATH"
+  hdiutil create -quiet -volname noteboard -srcfolder "$stage" -fs HFS+ -format UDZO "$DMG_PATH"
+  rm -rf "$stage"
+  if [ "$SIGNED_WITH_ID" = 1 ]; then codesign --force --timestamp --sign "$ID" "$DMG_PATH"; fi
+}
+
 # 공증: NOTARIZE=1 일 때만 (몇 분 걸림). 계정 정보는 미리
 # `xcrun notarytool store-credentials <이름> ...` 로 저장해 둔다(symboard 와 같은 계정을 쓴다).
 if [ "${NOTARIZE:-0}" = 1 ]; then
@@ -94,9 +108,15 @@ if [ "${NOTARIZE:-0}" = 1 ]; then
   ditto -c -k --keepParent "$APP" "$ZIP"
   xcrun notarytool submit "$ZIP" --keychain-profile "${NOTARY_PROFILE:-symboard-notary}" --wait
   xcrun stapler staple "$APP"
-  # 배포용 zip 은 공증 결과를 붙인 뒤 다시 만든다.
   rm -f "$ZIP"
-  ditto -c -k --keepParent "$APP" "$ZIP"
   spctl -a -vv "$APP"
-  echo "notarized $ZIP"
+  # 공증 결과를 붙인 앱으로 디스크 이미지를 만들고, 이미지도 공증해서 결과를 붙인다(받은 사람이 바로 열 수 있게).
+  make_dmg
+  xcrun notarytool submit "$DMG_PATH" --keychain-profile "${NOTARY_PROFILE:-symboard-notary}" --wait
+  xcrun stapler staple "$DMG_PATH"
+  spctl -a -vv -t open --context context:primary-signature "$DMG_PATH"
+  echo "notarized $DMG_PATH"
+elif [ "${DMG:-0}" = 1 ]; then
+  make_dmg
+  echo "built $DMG_PATH (공증 안 함)"
 fi

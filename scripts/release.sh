@@ -1,5 +1,5 @@
 #!/bin/bash
-# 새 버전을 배포한다: 버전 올리기 → 시험 → 서명·공증 빌드 → zip 서명 → 커밋·태그·push → GitHub 릴리스 → appcast.xml 갱신.
+# 새 버전을 배포한다: 버전 올리기 → 시험 → 서명·공증 빌드 → dmg 서명 → 커밋·태그·push → GitHub 릴리스 → appcast.xml 갱신.
 # 사용: scripts/release.sh <새 버전>          예) scripts/release.sh 1.0.0
 #       DRY_RUN=1 scripts/release.sh 1.0.0    빌드·공증·서명까지만 하고 커밋·push·릴리스는 하지 않는다(버전 파일은 되돌린다).
 #       DRY_RUN=1 SKIP_NOTARIZE=1 ...         공증도 건너뛴다(빠른 확인용).
@@ -8,7 +8,7 @@
 #           Sparkle 키(scripts/sparkle-keys.sh), 로그인된 gh.
 #
 # 레포가 비공개라 업데이트도 이 레포 안에서 돈다:
-# - zip 은 이 레포의 GitHub 릴리스에 올린다.
+# - dmg 는 이 레포의 GitHub 릴리스에 올린다. 사람이 받아 설치하는 파일과 앱 안 업데이트(Sparkle)가 받는 파일이 같다.
 # - appcast.xml 은 main 에 커밋한다. 앱은 raw.githubusercontent.com 의 이 파일을 gh 토큰을 붙여 읽고,
 #   enclosure 주소(릴리스 첨부 파일의 API 주소)도 토큰을 붙여 받는다.
 set -euo pipefail
@@ -51,19 +51,17 @@ swift test
 if [ "${SKIP_NOTARIZE:-0}" = 1 ]; then
   [ "$DRY" = 1 ] || die "SKIP_NOTARIZE 는 DRY_RUN 에서만 쓸 수 있다"
   echo "== 서명 빌드 (공증 건너뜀)"
-  scripts/bundle.sh
-  rm -f build/Noteboard.zip
-  ditto -c -k --keepParent build/Noteboard.app build/Noteboard.zip
+  DMG=1 scripts/bundle.sh
 else
   echo "== 서명·공증 빌드 (몇 분 걸림)"
   NOTARIZE=1 scripts/bundle.sh
 fi
-[ -f build/Noteboard.zip ] || die "build/Noteboard.zip 이 없다"
+[ -f build/Noteboard.dmg ] || die "build/Noteboard.dmg 가 없다"
 
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/Noteboard.app/Contents/Info.plist)"
 
-echo "== zip 서명"
-SIGNATURE="$("$SPARKLE_BIN/sign_update" build/Noteboard.zip)"
+echo "== dmg 서명"
+SIGNATURE="$("$SPARKLE_BIN/sign_update" build/Noteboard.dmg)"
 [[ "$SIGNATURE" == *edSignature* ]] || die "sign_update 결과가 이상하다: $SIGNATURE"
 
 CHANGES="$(if [ -n "$PREV_TAG" ]; then git log --no-merges --pretty='%s' "$PREV_TAG..HEAD"; else git log --no-merges --pretty='%s'; fi)"
@@ -74,16 +72,17 @@ NOTES="$(mktemp)"
   echo "$CHANGES" | sed 's/^/- /'
   echo
   echo "## 설치"
-  echo "1. \`Noteboard.zip\` 을 받아 압축을 푼다."
-  echo "2. \`Noteboard.app\` 을 응용 프로그램 폴더로 옮겨 연다. 이미 쓰고 있다면 앱 안의 업데이트로 받으면 된다."
+  echo "1. \`Noteboard.dmg\` 를 받아 연다."
+  echo "2. \`Noteboard\` 를 옆의 응용 프로그램 폴더로 끌어 놓고 연다. 이미 쓰고 있다면 앱 안의 업데이트로 받으면 된다."
   echo
   echo "Developer ID 로 서명하고 Apple 공증을 받았다. macOS 15 이상, Apple Silicon."
 } > "$NOTES"
 
-write_appcast() { # $1 = enclosure 주소
+write_appcast() { # $1 = enclosure 주소, $2 = 쓸 파일(기본 appcast.xml)
+  local out="${2:-appcast.xml}"
   local changes_html
   changes_html="$(echo "$CHANGES" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's#^\(.*\)$#<li>\1</li>#' | tr -d '\n')"
-  cat > appcast.xml <<XML
+  cat > "$out" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
@@ -100,17 +99,17 @@ write_appcast() { # $1 = enclosure 주소
   </channel>
 </rss>
 XML
-  xmllint --noout appcast.xml
+  xmllint --noout "$out"
 }
 
 if [ "$DRY" = 1 ]; then
-  write_appcast "https://api.github.com/repos/$REPO/releases/assets/0"
-  mv appcast.xml build/appcast.xml
+  # 레포의 appcast.xml 은 건드리지 않고 build/ 에만 쓴다.
+  write_appcast "https://api.github.com/repos/$REPO/releases/assets/0" build/appcast.xml
   cat build/appcast.xml
   trap - ERR
   restore
   rm -f "$NOTES"
-  echo "== DRY_RUN: build/Noteboard.zip, build/appcast.xml 까지 만들었다. 커밋·push·릴리스는 하지 않았다."
+  echo "== DRY_RUN: build/Noteboard.dmg, build/appcast.xml 까지 만들었다. 커밋·push·릴리스는 하지 않았다."
   exit 0
 fi
 
@@ -132,11 +131,11 @@ git add "$VERSION_FILE"
 git commit -m "chore: v$NEW 배포"
 git tag -a "v$NEW" -m "noteboard $NEW"
 git push origin main "v$NEW"
-gh release create "v$NEW" build/Noteboard.zip --repo "$REPO" --title "noteboard $NEW" --notes-file "$NOTES"
+gh release create "v$NEW" build/Noteboard.dmg --repo "$REPO" --title "noteboard $NEW" --notes-file "$NOTES"
 rm -f "$NOTES"
 
 # 릴리스 첨부 파일의 API 주소(토큰 + Accept: application/octet-stream 으로 받는다).
-ASSET_URL="$(gh api "repos/$REPO/releases/tags/v$NEW" --jq '.assets[] | select(.name == "Noteboard.zip") | .url')"
+ASSET_URL="$(gh api "repos/$REPO/releases/tags/v$NEW" --jq '.assets[] | select(.name == "Noteboard.dmg") | .url')"
 [ -n "$ASSET_URL" ] || die "릴리스 첨부 파일 주소를 못 찾았다. appcast.xml 을 직접 갱신해야 한다"
 
 echo "== appcast.xml 갱신"

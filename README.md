@@ -8,7 +8,7 @@
 
 ## 설치
 
-[최신 릴리스](https://github.com/jikwon-labs/Noteboard/releases/latest)에서 `Noteboard.zip` 을 받아 압축을 풀고, `Noteboard.app` 을 응용 프로그램 폴더로 옮겨 연다. macOS 15 이상, Apple Silicon 용이다. Developer ID 로 서명하고 Apple 공증을 받았다.
+[최신 릴리스](https://github.com/jikwon-labs/Noteboard/releases/latest)에서 `Noteboard.dmg` 를 받아 열고, `Noteboard` 를 응용 프로그램 폴더로 끌어 놓은 뒤 연다. macOS 15 이상, Apple Silicon 용이다. Developer ID 로 서명하고 Apple 공증을 받았다.
 
 설치한 뒤에는 앱 안의 업데이트로 새 버전을 받는다(아래 "업데이트").
 
@@ -21,7 +21,8 @@
 - **단축키로 새 창**: `⌥⇧N` 을 누를 때마다 새 창. 마우스가 있는 화면 가운데에 화면 가로·세로 1/4 크기로 뜨고, 여러 개면 계단식으로 비켜 선다. 창 크기를 바꾸면 다음 창부터 그 크기로 뜬다. 앱 안에서는 `⌘N` 도 된다.
 - **편집기**: 어두운 배경, 왼쪽 줄 번호(자동 줄바꿈돼도 한 줄로 센다), 현재 줄 강조. 빈 노트에는 "메모를 입력하세요 · ⌘/ 단축키" 안내가 흐리게 보인다.
 - **마크다운 / 텍스트**: 노트마다 바꿀 수 있다(`⇧⌘M`). 마크다운은 쓰면서 바로 꾸밈이 보이고 기호는 흐리게 남는다.
-- **목록 이어 쓰기**: 목록에서 Enter 를 치면 다음 줄에 기호가 붙고, 빈 항목에서 치면 목록이 끝난다. Tab / ⇧Tab 으로 들여쓴다. 번호 목록은 Tab 으로 들어간 항목을 1 부터 다시 세고, ⇧Tab 으로 나온 항목은 위 번호를 이어서 매긴다.
+- **목록 이어 쓰기**: 목록에서 Enter 를 치면 다음 줄에 기호가 붙고, 빈 항목에서 치면 목록이 끝난다. Tab / ⇧Tab 으로 들여쓴다. 번호 목록은 맨 바깥이 1. 2. 3., Tab 으로 한 단계 들어가면 a. b. c., 한 단계 더 들어가면 i. ii. iii. 이고, ⇧Tab 으로 나온 항목은 위 번호를 이어서 매긴다. 항목을 지우거나 사이에 줄을 써넣어도 번호가 바로 맞춰진다. 목록 항목이 길어 줄이 넘어가면 둘째 줄부터 내용 시작 자리에 맞춘다.
+- **줄 번호**: 번호를 누르면 그 줄 전체를, 끌면 여러 줄을 고른다. `⌥` 를 누르고 누르면 그 줄에 북마크가 붙고(다시 누르면 떨어진다), 글을 고치면 줄을 따라 움직인다.
 - **찾기**: `⌘F` 찾기, `⌥⌘F` 찾아 바꾸기. 찾기 막대는 창 아래에 붙어서 열고 닫아도 글이 밀리지 않는다.
 - **글자 크기**: `⌘+` / `⌘-` / `⌘0`(기본 크기). 모든 창에 같이 적용된다.
 - **서식 없이 붙여넣기**: `⌥⇧⌘V`.
@@ -128,6 +129,7 @@ Sparkle 로 받는다. 새 버전이 있으면 메뉴바 아이콘에 점이 찍
 노트 하나 = 파일 하나. 기본 폴더는 `~/Documents/noteboard` 이고 설정에서 바꿀 수 있다(바꿀 때 기존 노트를 옮길지 묻는다).
 
 - **파일 이름 = 제목, 확장자 = 포맷**(`.md` / `.txt` / 그림은 `.png`), **날짜 = 파일의 생성·수정 시각**. 파일 안에 따로 적는 정보는 없다.
+- **줄 북마크는 파일의 확장 속성**(`noteboard.bookmarks`, 줄 번호 목록)에 둔다. 파일 내용은 바뀌지 않고, 이름을 바꾸거나 옮겨도 따라간다.
 - **고정 표시는 Finder 태그 "고정"** 으로 둔다. 이름을 바꾸거나 옮겨도 따라가고, 앱이 저장할 때도 지워지지 않게 다시 붙인다.
 - 그림은 그 노트와 같은 이름의 PNG(`제목.md` 옆 `제목.png`)로, 어두운 배경을 깔아 저장한다. 사이드바에는 노트 한 줄로 보이고(붓 표시), 제목을 바꾸거나 휴지통으로 보내면 그림도 같이 따라간다. 글 없이 그림만 그려도 빈 노트 파일을 함께 만들어 둔다. 아무것도 안 그리면 저장하지 않는다.
 - 노트에 붙지 않은 PNG(저장 폴더에 직접 넣은 것)는 따로 그림 노트로 보이고 그림 창으로 열린다.
@@ -144,7 +146,7 @@ swift build
 swift test                 # 화면과 무관한 로직(NoteboardCore) 시험
 scripts/selftest.sh        # 실제 창으로 저장·제목 변경·포맷 전환·외부 수정·휴지통·체크리스트·링크·태그·고정·보내고 닫기·그림판·껐다 켜기 흐름 시험
 scripts/snapshots.sh       # 창을 화면 밖에 그려 build/snapshots/*.png 로 저장(디자인 비교용)
-scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 공증 + build/Noteboard.zip)
+scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 공증 + build/Noteboard.dmg)
 ```
 
 앱을 직접 띄워 볼 때는 `-storageFolder <임시 폴더>` 를 붙이면 실제 노트 폴더를 건드리지 않는다.
@@ -158,15 +160,15 @@ scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 �
 
 업데이트는 이 레포 안에서 돈다. 레포가 공개라 누구나 로그인 없이 받을 수 있다.
 
-- zip 은 이 레포의 GitHub 릴리스에 올리고, `appcast.xml` 은 main 에 커밋한다.
-- 앱은 `raw.githubusercontent.com/jikwon-labs/Noteboard/main/appcast.xml` 을 읽고(`SUFeedURL`), 거기 적힌 릴리스 첨부 파일의 API 주소(`api.github.com/repos/jikwon-labs/Noteboard/releases/assets/<번호>`)에서 zip 을 받는다.
+- dmg 는 이 레포의 GitHub 릴리스에 올리고(1.3.0 까지는 zip 이었다), `appcast.xml` 은 main 에 커밋한다.
+- 앱은 `raw.githubusercontent.com/jikwon-labs/Noteboard/main/appcast.xml` 을 읽고(`SUFeedURL`), 거기 적힌 릴리스 첨부 파일의 API 주소(`api.github.com/repos/jikwon-labs/Noteboard/releases/assets/<번호>`)에서 dmg 를 받는다.
 - 레포가 비공개였을 때 만든 코드가 남아 있어서, 이 맥에 `gh` 로그인이 되어 있으면 앱이 그 토큰을 요청에 붙인다. 없어도 받는 데는 문제가 없다. 설정 창에 "gh auth login 이 필요합니다" 안내가 떠도 지금은 무시해도 된다.
 - `SUFeedURL` 이나 `appcast.xml` 위치를 바꾸면 이미 설치된 앱이 업데이트를 못 찾으니 바꾸지 않는다.
 
 배포할 때마다:
 
 ```bash
-scripts/release.sh 1.0.1             # 시험 → 서명·공증 → zip 서명 → 커밋·태그·push → 릴리스 → appcast.xml 갱신
+scripts/release.sh 1.0.1             # 시험 → 서명·공증 → dmg 서명 → 커밋·태그·push → 릴리스 → appcast.xml 갱신
 DRY_RUN=1 scripts/release.sh 1.0.1   # 커밋·push·릴리스 없이 build/ 까지만
 ```
 
