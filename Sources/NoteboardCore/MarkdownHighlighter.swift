@@ -11,7 +11,7 @@ public enum MarkdownStyle: Equatable, Sendable {
     case inlineCode
     case codeBlock
     case link
-    /// 목록 기호(`-`, `1.`). 강조색.
+    /// 목록 기호(`-`, `1.`, 안쪽 단계의 `a.` `i.`). 강조색.
     case listMarker
     /// 완료된 체크박스 항목의 내용. 흐리게 + 취소선.
     case done
@@ -105,7 +105,7 @@ public enum MarkdownHighlighter {
             if content.length > 0 { inline(ns.substring(with: content), offset: offset + content.location, into: &out) }
             return
         }
-        if let m = ordered.firstMatch(in: line, range: full) {
+        if let m = ordered.firstMatch(in: line, range: full) ?? lettered.firstMatch(in: line, range: full) {
             out.append(MarkdownToken(.listMarker, shifted(m.range(at: 2))))
             let content = m.range(at: 4)
             if content.length > 0 { inline(ns.substring(with: content), offset: offset + content.location, into: &out) }
@@ -167,6 +167,7 @@ public enum MarkdownHighlighter {
     static let quote = try! NSRegularExpression(pattern: #"^(\s*>\s?)(.*)$"#)
     static let bullet = try! NSRegularExpression(pattern: #"^(\s*)([-*+])(\s+)(\[[ xX]\]\s+)?(.*)$"#)
     static let ordered = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9}[.)])(\s+)(.*)$"#)
+    static let lettered = try! NSRegularExpression(pattern: #"^([ \t]+)((?:[a-z]{1,2}|[ivxlc]{1,7})[.)])(\s+)(.*)$"#)
     static let code = try! NSRegularExpression(pattern: #"(`+)(.+?)\1"#)
     static let link = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]*)\)"#)
     static let bold = try! NSRegularExpression(pattern: #"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)

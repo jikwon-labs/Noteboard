@@ -15,6 +15,8 @@ public enum MarkdownHTML {
         var start: Int
         var content: String
         var task: Bool?
+        /// 안쪽 단계의 a. b. c. / i. ii. iii. 목록.
+        var lettered = false
     }
 
     private static func renderBlocks(_ lines: ArraySlice<String>) -> String {
@@ -115,6 +117,10 @@ public enum MarkdownHTML {
         if let m = match(orderedRegex, line) {
             return ListItem(indent: indentWidth(m[1]), ordered: true, start: Int(m[2]) ?? 1, content: m[3], task: nil)
         }
+        if let m = match(letteredRegex, line) {
+            return ListItem(indent: indentWidth(m[1]), ordered: true, start: 1,
+                            content: m[3], task: nil, lettered: true)
+        }
         return nil
     }
 
@@ -122,12 +128,13 @@ public enum MarkdownHTML {
         s.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
     }
 
-    private static func renderList(_ items: ArraySlice<ListItem>) -> String {
+    /// `depth` 는 바깥에 있는 번호 목록이 몇 겹인지. 글자로 쓴 목록은 한 겹 안이면 a., 두 겹 안이면 i. 로 보인다.
+    private static func renderList(_ items: ArraySlice<ListItem>, depth: Int = 0) -> String {
         guard let first = items.first else { return "" }
         let base = first.indent
         var html: String
         if first.ordered {
-            html = first.start == 1 ? "<ol>\n" : "<ol start=\"\(first.start)\">\n"
+            html = "<ol" + (first.lettered ? " type=\"\(depth % 3 == 2 ? "i" : "a")\"" : "") + (first.start == 1 ? "" : " start=\"\(first.start)\"") + ">\n"
         } else {
             html = "<ul>\n"
         }
@@ -144,12 +151,12 @@ public enum MarkdownHTML {
             } else {
                 html += "<li>" + inline(item.content)
             }
-            if j > idx + 1 { html += "\n" + renderList(items[(idx + 1)..<j]) }
+            if j > idx + 1 { html += "\n" + renderList(items[(idx + 1)..<j], depth: depth + (first.ordered ? 1 : 0)) }
             html += "</li>\n"
             idx = j
         }
         html += first.ordered ? "</ol>\n" : "</ul>\n"
-        if idx < items.endIndex { html += renderList(items[idx...]) }
+        if idx < items.endIndex { html += renderList(items[idx...], depth: depth) }
         return html
     }
 
@@ -320,6 +327,7 @@ public enum MarkdownHTML {
     private static let headingRegex = try! NSRegularExpression(pattern: #"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$"#)
     private static let quoteRegex = try! NSRegularExpression(pattern: #"^(\s*>\s?)(.*)$"#)
     private static let bulletRegex = try! NSRegularExpression(pattern: #"^(\s*)[-*+]\s+(\[([ xX])\]\s+)?(.*)$"#)
+    private static let letteredRegex = try! NSRegularExpression(pattern: #"^([ \t]+)((?:[a-z]{1,2}|[ivxlc]{1,7}))[.)]\s+(.*)$"#)
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
     private static let codeRegex = try! NSRegularExpression(pattern: #"(`+)(.+?)\1"#)

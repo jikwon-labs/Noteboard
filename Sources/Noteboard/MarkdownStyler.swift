@@ -48,8 +48,36 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
                 storage.addAttributes(attributes(for: token.style), range: token.range)
             }
         }
+        if format == .markdown, full.length > 0 { applyHangingIndents(to: storage, base: base) }
         // SF Mono 에 없는 한글 등은 대체 글꼴로 바꿔 줘야 보인다. 글꼴을 새로 칠했으니 다시 맞춘다.
         storage.fixAttributes(in: full)
+    }
+
+    /// 목록 항목·들여 쓴 줄이 길어 줄이 넘어가면 둘째 줄부터 내용이 시작한 자리에 맞춘다.
+    private func applyHangingIndents(to storage: NSTextStorage, base: [NSAttributedString.Key: Any]) {
+        guard let baseParagraph = base[.paragraphStyle] as? NSParagraphStyle else { return }
+        let ns = storage.string as NSString
+        let font = baseFont
+        var styles: [String: NSParagraphStyle] = [:]
+        for prefix in HangingIndent.prefixes(in: storage.string) {
+            let key = ns.substring(with: prefix)
+            let style: NSParagraphStyle
+            if let cached = styles[key] {
+                style = cached
+            } else {
+                // 탭은 기본 탭 간격(28pt)의 다음 칸까지 간다.
+                var width: CGFloat = 0
+                for piece in key.split(separator: "\t", omittingEmptySubsequences: false).enumerated() {
+                    if piece.offset > 0 { width = (floor(width / 28) + 1) * 28 }
+                    width += (String(piece.element) as NSString).size(withAttributes: [.font: font]).width
+                }
+                let paragraph = baseParagraph.mutableCopy() as! NSMutableParagraphStyle
+                paragraph.headIndent = width
+                style = paragraph
+                styles[key] = paragraph
+            }
+            storage.addAttribute(.paragraphStyle, value: style, range: ns.paragraphRange(for: prefix))
+        }
     }
 
     private func attributes(for style: MarkdownStyle) -> [NSAttributedString.Key: Any] {
