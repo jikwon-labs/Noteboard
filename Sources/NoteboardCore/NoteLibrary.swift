@@ -115,6 +115,30 @@ public struct NoteLibrary: Sendable {
         try (URL(fileURLWithPath: url.path) as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
     }
 
+    // MARK: - 줄 북마크(파일 확장 속성)
+
+    /// 북마크한 줄은 파일 안이 아니라 파일의 확장 속성에 둔다. 이름을 바꾸거나 옮겨도 따라간다.
+    public static let bookmarksAttribute = "noteboard.bookmarks"
+
+    /// 북마크한 줄(0 부터 센 줄 번호).
+    public func bookmarks(for url: URL) -> Set<Int> {
+        let size = getxattr(url.path, Self.bookmarksAttribute, nil, 0, 0, 0)
+        guard size > 0 else { return [] }
+        var bytes = [UInt8](repeating: 0, count: size)
+        let read = getxattr(url.path, Self.bookmarksAttribute, &bytes, size, 0, 0)
+        guard read > 0 else { return [] }
+        return LineBookmarks.decode(String(decoding: bytes.prefix(read), as: UTF8.self))
+    }
+
+    public func setBookmarks(_ lines: Set<Int>, for url: URL) {
+        if lines.isEmpty {
+            removexattr(url.path, Self.bookmarksAttribute, 0)
+        } else {
+            let bytes = Array(LineBookmarks.encode(lines).utf8)
+            setxattr(url.path, Self.bookmarksAttribute, bytes, bytes.count, 0, 0)
+        }
+    }
+
     public func read(_ url: URL) throws -> String {
         let data = try Data(contentsOf: url)
         if let s = String(data: data, encoding: .utf8) { return s }
@@ -156,11 +180,13 @@ public struct NoteLibrary: Sendable {
         try write(data: Data(text.utf8), to: url)
     }
 
-    /// 내용을 저장한다. 통째로 바꿔 쓰는 방식이라 생성 시각과 Finder 태그(고정 표시)가 지워지므로 원래 값을 되돌려 놓는다.
+    /// 내용을 저장한다. 통째로 바꿔 쓰는 방식이라 생성 시각과 Finder 태그(고정 표시), 줄 북마크가 지워지므로 원래 값을 되돌려 놓는다.
     public func write(data: Data, to url: URL) throws {
         let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
         let tags = tagNames(url)
+        let marks = bookmarks(for: url)
         try data.write(to: url, options: [.atomic])
+        if !marks.isEmpty { setBookmarks(marks, for: url) }
         if let created {
             try? fm.setAttributes([.creationDate: created], ofItemAtPath: url.path)
         }

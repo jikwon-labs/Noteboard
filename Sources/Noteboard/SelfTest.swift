@@ -144,18 +144,137 @@ enum SelfTest {
         a.editorTextView.insertNewline(nil)
         check(a.editorTextView.string.hasSuffix("- 하나\n"), "빈 항목에서 Enter 를 치면 기호가 지워진다")
 
-        // 3-1. 번호 목록: Tab 으로 들어가면 1 부터, Shift+Tab 으로 나오면 위 번호를 잇는다.
+        // 3-1. 번호 목록: Tab 으로 들어가면 a 부터, Shift+Tab 으로 나오면 위 번호를 잇는다.
         let list = center.newNote()
+        func retypeAll(_ text: String) {
+            list.editorTextView.selectAll(nil)
+            list.editorTextView.insertText(text, replacementRange: list.editorTextView.selectedRange())
+        }
         let tv = list.editorTextView
         tv.insertText("1. 안정성", replacementRange: NSRange(location: 0, length: 0))
         tv.insertNewline(nil)
         tv.insertTab(nil)
         tv.insertText("11월", replacementRange: tv.selectedRange())
-        check(tv.string == "1. 안정성\n  1. 11월", "Tab 으로 들어간 번호는 1 부터: \(tv.string.debugDescription)")
+        check(tv.string == "1. 안정성\n  a. 11월", "Tab 으로 들어간 번호는 a 부터: \(tv.string.debugDescription)")
+        tv.insertNewline(nil)
+        check(tv.string == "1. 안정성\n  a. 11월\n  b. ", "안쪽 단계에서 Enter 를 치면 다음 글자가 붙는다: \(tv.string.debugDescription)")
+        tv.insertTab(nil)
+        tv.insertText("첫 주", replacementRange: tv.selectedRange())
+        tv.insertNewline(nil)
+        tv.insertText("둘째 주", replacementRange: tv.selectedRange())
+        check(tv.string == "1. 안정성\n  a. 11월\n    i. 첫 주\n    ii. 둘째 주", "세 번째 단계는 i. ii. 로 센다: \(tv.string.debugDescription)")
         tv.insertNewline(nil)
         tv.insertBacktab(nil)
+        check(tv.string.hasSuffix("\n  b. "), "한 단계 나오면 a. b. 를 잇는다: \(tv.string.debugDescription)")
+        retypeAll("1. 안정성\n  a. 11월\n  b. ")
+        tv.insertBacktab(nil)
         tv.insertText("구매", replacementRange: tv.selectedRange())
-        check(tv.string == "1. 안정성\n  1. 11월\n2. 구매", "Shift+Tab 으로 나온 번호는 위 번호를 잇는다: \(tv.string.debugDescription)")
+        check(tv.string == "1. 안정성\n  a. 11월\n2. 구매", "Shift+Tab 으로 나온 번호는 위 번호를 잇는다: \(tv.string.debugDescription)")
+
+        // 3-1-1. 1. 2. 3. 사이에 안쪽 줄을 직접 써넣어도 바깥 번호가 이어진다.
+        func retype(_ text: String) {
+            tv.selectAll(nil)
+            tv.insertText(text, replacementRange: tv.selectedRange())
+        }
+        retype("1. 가\n2. 나\n3. 다")
+        tv.setSelectedRange(NSRange(location: 4, length: 0))
+        tv.insertNewline(nil)
+        check(tv.string == "1. 가\n2. \n3. 나\n4. 다", "사이에서 Enter 를 치면 뒤 번호가 밀린다: \(tv.string.debugDescription)")
+        for _ in 0..<3 { tv.deleteBackward(nil) }
+        for ch in "  - 사이" { tv.insertText(String(ch), replacementRange: tv.selectedRange()) }
+        check(tv.string == "1. 가\n  - 사이\n2. 나\n3. 다", "번호를 지우고 안쪽 줄을 직접 써도 바깥 번호가 돌아온다: \(tv.string.debugDescription)")
+        check(tv.selectedRange().location == ("1. 가\n  - 사이" as NSString).length, "번호를 다시 매겨도 커서는 쓰던 자리에 있다")
+        retype("1. 가\n2. 나\n3. 다")
+        tv.setSelectedRange(NSRange(location: 5, length: 5))
+        tv.insertText("", replacementRange: tv.selectedRange())
+        check(tv.string == "1. 가\n2. 다", "가운데 항목을 지우면 번호가 당겨진다: \(tv.string.debugDescription)")
+
+        // 3-1-2. 줄 번호를 누르면 그 줄 전체, 끌면 여러 줄을 고른다.
+        retype("첫 줄\n둘째 줄\n셋째 줄\n넷째 줄")
+        list.window?.layoutIfNeeded()
+        if let ruler = tv.lineNumberRuler as? LineNumberRulerView, let lm = tv.layoutManager, let window = list.window {
+            func rulerEvent(_ type: NSEvent.EventType, line: Int, shift: Bool = false) -> NSEvent {
+                let ns = tv.string as NSString
+                var start = 0
+                for _ in 0..<line { start = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0))) }
+                let fragment = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
+                let inText = NSPoint(x: 0, y: fragment.midY + tv.textContainerOrigin.y)
+                let point = NSPoint(x: ruler.convert(ruler.bounds, to: nil).midX, y: tv.convert(inText, to: nil).y)
+                return NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? [.shift] : [], timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                          clickCount: 1, pressure: 1)!
+            }
+            ruler.mouseDown(with: rulerEvent(.leftMouseDown, line: 1))
+            ruler.mouseUp(with: rulerEvent(.leftMouseUp, line: 1))
+            check(tv.selectedRange() == NSRange(location: 4, length: 5), "줄 번호를 누르면 그 줄 전체를 고른다: \(tv.selectedRange())")
+            ruler.mouseDown(with: rulerEvent(.leftMouseDown, line: 2))
+            ruler.mouseDragged(with: rulerEvent(.leftMouseDragged, line: 3))
+            check(tv.selectedRange() == NSRange(location: 9, length: 9), "줄 번호를 아래로 끌면 여러 줄을 고른다: \(tv.selectedRange())")
+            ruler.mouseDragged(with: rulerEvent(.leftMouseDragged, line: 0))
+            ruler.mouseUp(with: rulerEvent(.leftMouseUp, line: 0))
+            check(tv.selectedRange() == NSRange(location: 0, length: 14), "위로 끌면 시작한 줄까지 고른다: \(tv.selectedRange())")
+            ruler.mouseDown(with: rulerEvent(.leftMouseDown, line: 3, shift: true))
+            ruler.mouseUp(with: rulerEvent(.leftMouseUp, line: 3))
+            check(tv.selectedRange() == NSRange(location: 0, length: 18), "⇧ 를 누르고 누르면 고른 곳을 그 줄까지 늘린다: \(tv.selectedRange())")
+            check(ruler.clipsToBounds, "줄 번호는 자 밖(제목 표시줄)에 그려지지 않는다")
+
+            // 3-1-4. 줄 번호를 ⌥ 와 함께 누르면 북마크. 글을 고치면 줄을 따라가고, 파일 속성에 저장된다.
+            func optionClick(line: Int) {
+                let plain = rulerEvent(.leftMouseDown, line: line)
+                let event = NSEvent.mouseEvent(with: .leftMouseDown, location: plain.locationInWindow, modifierFlags: [.option],
+                                               timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                               clickCount: 1, pressure: 1)!
+                ruler.mouseDown(with: event)
+                ruler.mouseUp(with: event)
+            }
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            optionClick(line: 2)
+            check(tv.bookmarks == [2] && tv.selectedRange().length == 0, "⌥ 를 누르고 줄 번호를 누르면 북마크가 붙는다(줄은 고르지 않는다): \(tv.bookmarks)")
+            tv.insertText("맨 위 줄\n", replacementRange: NSRange(location: 0, length: 0))
+            check(tv.bookmarks == [3], "위에 줄을 넣으면 북마크가 따라 내려간다: \(tv.bookmarks)")
+            list.saveNow()
+            if let url = list.note.fileURL {
+                let library = NoteLibrary(folder: url.deletingLastPathComponent())
+                check(library.bookmarks(for: url) == [3], "북마크가 파일 속성에 저장된다: \(library.bookmarks(for: url))")
+                tv.insertText(" 더", replacementRange: NSRange(location: 0, length: 0))
+                list.saveNow()
+                check(library.bookmarks(for: url) == [3], "글을 저장해도 북마크가 남는다")
+                optionClick(line: 0)
+                check(library.bookmarks(for: url) == [0, 3], "북마크를 더 붙이면 바로 저장된다: \(library.bookmarks(for: url))")
+                optionClick(line: 0)
+                optionClick(line: 3)
+                check(tv.bookmarks.isEmpty && library.bookmarks(for: url).isEmpty, "다시 누르면 북마크가 떨어진다")
+            } else {
+                check(false, "북마크 시험 노트가 저장된다")
+            }
+        } else {
+            check(false, "줄 번호 자를 찾는다")
+        }
+
+        // 3-1-3. 목록 항목이 길어 줄이 넘어가면 둘째 줄이 내용 시작 자리에 맞춰진다.
+        let long = String(repeating: "디자인 팀과 연락을 할 때 ", count: 8)
+        retype("보통 줄 " + long + "\n  - " + long)
+        list.window?.layoutIfNeeded()
+        if let lm = tv.layoutManager, let tc = tv.textContainer {
+            lm.ensureLayout(for: tc)
+            let ns = tv.string as NSString
+            let itemStart = ns.range(of: "\n  - ").location + 1
+            func wrappedX(from start: Int) -> (first: CGFloat, wrapped: CGFloat, lines: Int) {
+                let glyphs = lm.glyphRange(forCharacterRange: ns.paragraphRange(for: NSRange(location: start, length: 0)), actualCharacterRange: nil)
+                var xs: [CGFloat] = []
+                // 줄 조각마다 첫 글자가 놓인 자리.
+                lm.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, range, _ in
+                    xs.append(rect.minX + lm.location(forGlyphAt: range.location).x)
+                }
+                return (xs.first ?? 0, xs.dropFirst().first ?? -1, xs.count)
+            }
+            let plain = wrappedX(from: 0), item = wrappedX(from: itemStart)
+            let contentX = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: itemStart + 4), effectiveRange: nil).minX
+                + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: itemStart + 4)).x
+            check(plain.lines > 1 && abs(plain.wrapped - plain.first) < 0.5, "보통 줄은 넘어가도 맨 앞에서 시작한다: \(plain)")
+            check(item.lines > 1 && abs(item.wrapped - contentX) < 0.5 && item.wrapped > item.first + 10,
+                  "목록 항목은 넘어간 줄이 내용 시작 자리에 맞는다: \(item) 내용 \(contentX)")
+        }
         tv.undoManager?.removeAllActions()
         tv.selectAll(nil)
         tv.insertText("", replacementRange: tv.selectedRange())

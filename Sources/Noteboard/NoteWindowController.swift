@@ -153,6 +153,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.textContainerInset = NSSize(width: 4, height: 4)
         textView.delegate = self
         textView.lineNumberRuler = ruler
+        textView.onBookmarksChanged = { [weak self] in self?.persistBookmarks() }
         textView.setAccessibilityLabel("노트 내용")
         textView.noteSummaries = { NoteCenter.shared.summaries }
         textView.onOpenWikiLink = { [weak self] title in NoteCenter.shared.openNote(titled: title, from: self) }
@@ -340,8 +341,29 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.scrollToEndOfDocument(nil)
         if doc.fileURL != nil { textView.scrollToBeginningOfDocument(nil); textView.setSelectedRange(NSRange(location: 0, length: 0)) }
         ruler.invalidateLines()
+        loadBookmarks()
         updateTitle()
         updateButtons()
+    }
+
+    // MARK: - 줄 북마크
+
+    /// 파일 속성에 지금 적혀 있는 북마크. 바뀐 게 없으면 다시 쓰지 않으려고 기억해 둔다.
+    private var storedBookmarks: Set<Int> = []
+
+    private func loadBookmarks() {
+        let lines = LineBookmarks.lineCount(of: textView.string)
+        let stored = note.fileURL.map { NoteLibrary(folder: $0.deletingLastPathComponent()).bookmarks(for: $0) } ?? []
+        storedBookmarks = stored
+        textView.bookmarks = stored.filter { $0 < lines }
+    }
+
+    /// 북마크를 파일 속성에 적는다. 파일이 아직 없는 새 노트는 처음 저장할 때 적는다.
+    private func persistBookmarks() {
+        guard let url = note.fileURL, textView.bookmarks != storedBookmarks,
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        NoteLibrary(folder: url.deletingLastPathComponent()).setBookmarks(textView.bookmarks, for: url)
+        storedBookmarks = textView.bookmarks
     }
 
     /// 비어 있는 이 창에 사이드바에서 고른 노트를 연다.
@@ -444,6 +466,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if textView.hasMarkedText() { textView.unmarkText() }
         note.text = textView.string
         NoteCenter.shared.save(note)
+        persistBookmarks()
         saveDrawingNow()
     }
 
@@ -618,6 +641,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let length = (text as NSString).length
         textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
         ruler.invalidateLines()
+        loadBookmarks()
         updateTitle()
         if isPreviewing { preview?.show(markdown: text, fontSize: CGFloat(Preferences.shared.fontSize)) }
     }

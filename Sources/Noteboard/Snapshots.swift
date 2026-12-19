@@ -136,10 +136,25 @@ enum Snapshots {
         find.editorTextView.performFindPanelAction(showFind)
         shots.append(("11-find-bar", find.window!))
 
+        // 번호 목록(안쪽은 a. b. c.), 넘어간 줄 맞춤, 스크롤했을 때 줄 번호가 신호등 자리로 올라가지 않는지.
+        let lists = NoteCenter.shared.newNote()
+        lists.editorTextView.insertText(sampleLists, replacementRange: NSRange(location: 0, length: 0))
+        lists.editorTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        lists.editorTextView.bookmarks = [2, 6]
+        shots.append(("12-lists", lists.window!))
+        let scrolled = NoteCenter.shared.newNote()
+        scrolled.editorTextView.insertText(sampleLists + "\n" + (1...30).map { "\($0). 항목" }.joined(separator: "\n"),
+                                           replacementRange: NSRange(location: 0, length: 0))
+        shots.append(("12-lists-scrolled", scrolled.window!))
+
         for (_, window) in shots {
             window.setFrameOrigin(NSPoint(x: -6000, y: 200))
             window.orderFrontRegardless()
         }
+
+        // 줄 번호가 위쪽에 반쯤 걸치게 스크롤한다.
+        scrolled.window?.layoutIfNeeded()
+        scrolled.editorTextView.scroll(NSPoint(x: 0, y: 172))
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             for (name, window) in shots {
@@ -211,6 +226,19 @@ enum Snapshots {
     - [ ] [[API 메모]] 응답 형식 확인
     - [x] 아이콘 정리
     #회의록 은 목요일에
+    """
+
+    private static let sampleLists = """
+    1. 팀 전체가 잘한 점
+      - 디자인 팀과 연락을 할 때 개발적 소통은 정기회의에서만 해서 대응까지 시간이 걸렸다
+    2. 2차 MVP에서 아쉬웠던 점은 무엇이었고 다음에는 어떻게 바꾸면 좋을까요?
+      a. 일정 공유가 늦어서 목요일 보고까지 늦어짐
+      b. 회의록 정리
+        i. 담당자 정하기
+        ii. 다음 회의 날짜 잡기
+          1. 목요일 오후
+    3. 다음에 바꿀 점
+    - [ ] 체크리스트 항목도 길어지면 둘째 줄이 내용 시작 자리에 맞춰져야 한다
     """
 
     private static let sampleMarkdown = """

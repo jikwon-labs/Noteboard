@@ -1,7 +1,7 @@
 import AppKit
 import NoteboardCore
 
-/// 노트 편집기. 현재 줄 강조, 빈 노트 안내 문구, 목록 이어 쓰기, Esc 로 창 닫기.
+/// 노트 편집기. 현재 줄 강조, 빈 노트 안내 문구, 목록 이어 쓰기, 줄 북마크, Esc 로 창 닫기.
 final class EditorTextView: NSTextView {
     var format: NoteFormat = .markdown
     var placeholder = "메모를 입력하세요"
@@ -14,6 +14,33 @@ final class EditorTextView: NSTextView {
     /// `[[` 자동완성 후보를 찾을 노트 목록.
     var noteSummaries: () -> [NoteSummary] = { [] }
     private var isCompletingLink = false
+
+    // MARK: 줄 북마크
+
+    /// 북마크한 줄(0 부터 센 줄 번호). 글을 고치면 줄을 따라 움직인다.
+    var bookmarks: Set<Int> = [] {
+        didSet {
+            guard bookmarks != oldValue else { return }
+            lineNumberRuler?.needsDisplay = true
+            onBookmarksChanged?()
+        }
+    }
+    var onBookmarksChanged: (() -> Void)?
+    /// 번호만 다시 매기는 편집처럼 줄이 그대로인 편집에서는 북마크를 옮기지 않는다.
+    private var keepsBookmarks = false
+
+    func toggleBookmark(line: Int) {
+        guard line >= 0, line < LineBookmarks.lineCount(of: string) else { return }
+        if bookmarks.contains(line) { bookmarks.remove(line) } else { bookmarks.insert(line) }
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        if !bookmarks.isEmpty, !keepsBookmarks, let replacementString {
+            bookmarks = LineBookmarks.shifted(bookmarks, in: string, replacing: affectedCharRange, with: replacementString)
+        }
+        return true
+    }
 
     /// 한글 조합 중에 누른 Esc 는 조합만 끝내고 창은 닫지 않는다.
     private var escapeWhileComposing = false
@@ -53,7 +80,7 @@ final class EditorTextView: NSTextView {
         }
         switch ListContinuation.onNewline(currentLine: info.text) {
         case .insert(let continuation):
-            insertText(continuation, replacementRange: selectedRange())
+            withoutAutoRenumber { insertText(continuation, replacementRange: selectedRange()) }
             renumberList()
         case .clearLine:
             let range = NSRange(location: info.lineStart, length: info.contentsEnd - info.lineStart)
@@ -76,7 +103,7 @@ final class EditorTextView: NSTextView {
         let caret = selectedRange().location
         if shouldChangeText(in: at, replacementString: "  ") {
             replaceCharacters(in: at, with: "  ")
-            didChangeText()
+            withoutAutoRenumber { didChangeText() }
             setSelectedRange(NSRange(location: caret + 2, length: 0))
             renumberList()
         }
@@ -90,17 +117,40 @@ final class EditorTextView: NSTextView {
         let leading = info.text.prefix { $0 == " " }.count
         let remove = min(2, leading)
         guard remove > 0 else { return }
-        let range = NSRange(location: info.lineStart, length: remove)
+        // 맨 바깥으로 나오는 "a." 항목은 번호 항목으로 바꾼다. 번호는 바로 뒤에 다시 매긴다.
+        let change = OrderedList.outdent(line: info.text, spaces: remove)
+        let range = NSRange(location: info.lineStart, length: change.length)
         let caret = selectedRange().location
-        if shouldChangeText(in: range, replacementString: "") {
-            replaceCharacters(in: range, with: "")
-            didChangeText()
-            setSelectedRange(NSRange(location: max(info.lineStart, caret - remove), length: 0))
+        if shouldChangeText(in: range, replacementString: change.replacement) {
+            replaceCharacters(in: range, with: change.replacement)
+            withoutAutoRenumber { didChangeText() }
+            let shrink = change.length - (change.replacement as NSString).length
+            setSelectedRange(NSRange(location: max(info.lineStart, caret - shrink), length: 0))
             renumberList()
         }
     }
 
-    /// 커서가 있는 번호 목록을 단계별로 다시 번호 매긴다(Enter·Tab·Shift+Tab 뒤).
+    /// 글을 고칠 때마다 커서가 있는 목록의 번호를 다시 맞춘다. 항목을 지우거나, 사이에 줄을 직접 써넣거나,
+    /// 빈칸을 쳐서 단계를 바꿔도 번호가 이어진다. 실행 취소 중이거나 한글 조합 중에는 하지 않는다.
+    override func didChangeText() {
+        super.didChangeText()
+        guard !suppressAutoRenumber, format == .markdown, !hasMarkedText(),
+              undoManager?.isUndoing != true, undoManager?.isRedoing != true,
+              let info = currentLineInfo(), ListContinuation.isListLine(info.text) else { return }
+        renumberList()
+    }
+
+    private var suppressAutoRenumber = false
+
+    /// Enter·Tab 처럼 커서를 옮긴 뒤에 직접 번호를 다시 매기는 동작에서 쓴다.
+    private func withoutAutoRenumber(_ body: () -> Void) {
+        let was = suppressAutoRenumber
+        suppressAutoRenumber = true
+        body()
+        suppressAutoRenumber = was
+    }
+
+    /// 커서가 있는 번호 목록을 단계별로 다시 번호 매긴다.
     private func renumberList() {
         let caret = selectedRange().location
         let edits = OrderedList.renumber(string, around: caret)
@@ -110,9 +160,12 @@ final class EditorTextView: NSTextView {
             TextEdit(range: NSRange(location: edit.range.location - span.location, length: edit.range.length),
                      replacement: edit.replacement).applied(to: text)
         }
+        // 여러 줄을 한 번에 바꿔 넣지만 줄 수는 그대로다.
+        keepsBookmarks = true
+        defer { keepsBookmarks = false }
         guard shouldChangeText(in: span, replacementString: local) else { return }
         replaceCharacters(in: span, with: local)
-        didChangeText()
+        withoutAutoRenumber { didChangeText() }
         // 커서 앞에서 숫자 자릿수가 바뀐 만큼 커서를 옮긴다(9. → 10.).
         let shift = edits.filter { NSMaxRange($0.range) <= caret }
             .reduce(0) { $0 + ($1.replacement as NSString).length - $1.range.length }

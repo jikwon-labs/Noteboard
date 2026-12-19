@@ -174,6 +174,12 @@ final class ListContinuationTests: XCTestCase {
     func testOrderedAndQuote() {
         XCTAssertEqual(ListContinuation.onNewline(currentLine: "9. 아홉"), .insert("\n10. "))
         XCTAssertEqual(ListContinuation.onNewline(currentLine: "1) 첫"), .insert("\n2) "))
+        XCTAssertEqual(ListContinuation.onNewline(currentLine: "  a. 가"), .insert("\n  b. "))
+        XCTAssertEqual(ListContinuation.onNewline(currentLine: "  z. 끝"), .insert("\n  aa. "))
+        XCTAssertEqual(ListContinuation.onNewline(currentLine: "    iii. 셋"), .insert("\n    iv. "))
+        XCTAssertEqual(ListContinuation.onNewline(currentLine: "  i. 아홉째"), .insert("\n  j. "))
+        XCTAssertEqual(ListContinuation.onNewline(currentLine: "  a. "), .clearLine)
+        XCTAssertNil(ListContinuation.onNewline(currentLine: "a. 맨 앞의 글"))
         XCTAssertEqual(ListContinuation.onNewline(currentLine: "> 인용"), .insert("\n> "))
         XCTAssertEqual(ListContinuation.onNewline(currentLine: "> "), .clearLine)
         XCTAssertNil(ListContinuation.onNewline(currentLine: "그냥 문장"))
@@ -182,16 +188,35 @@ final class ListContinuationTests: XCTestCase {
 }
 
 final class OrderedListTests: XCTestCase {
-    func testIndentedItemsStartAtOne() {
+    func testIndentedItemsUseLettersFromA() {
         let text = "1. 안정성\n  2. 11월\n2. 구매 이탈\n  3. 결제\n  4. 상세\n"
         XCTAssertEqual(OrderedList.renumbered(text, around: 10),
-                       "1. 안정성\n  1. 11월\n2. 구매 이탈\n  1. 결제\n  2. 상세\n")
+                       "1. 안정성\n  a. 11월\n2. 구매 이탈\n  a. 결제\n  b. 상세\n")
+        // 세 번째 단계는 i. ii. iii., 네 번째는 다시 숫자.
+        XCTAssertEqual(OrderedList.renumbered("1. 가\n  1. 나\n    b. 다\n    5. 라\n      c. 마\n    i. 바\n    x. 사\n  i. 아", around: 0),
+                       "1. 가\n  a. 나\n    i. 다\n    ii. 라\n      1. 마\n    iii. 바\n    iv. 사\n  b. 아")
+        XCTAssertEqual((1...10).map(OrderedList.roman(for:)), ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"])
+        for n in [1, 4, 9, 14, 40, 49, 90, 399] { XCTAssertEqual(OrderedList.number(forRoman: OrderedList.roman(for: n)), n) }
+        XCTAssertNil(OrderedList.number(forRoman: "iiii"))
+        XCTAssertNil(OrderedList.number(forRoman: "ab"))
     }
 
     func testOutdentContinuesParent() {
         // Shift+Tab 으로 나온 항목은 위 단계 번호를 잇고, 그 뒤 항목도 따라 밀린다.
-        let text = "1. 하나\n  1. 가\n2. 나\n2. 둘"
-        XCTAssertEqual(OrderedList.renumbered(text, around: 0), "1. 하나\n  1. 가\n2. 나\n3. 둘")
+        let text = "1. 하나\n  a. 가\n2. 나\n2. 둘"
+        XCTAssertEqual(OrderedList.renumbered(text, around: 0), "1. 하나\n  a. 가\n2. 나\n3. 둘")
+        // 맨 바깥으로 나오는 a. 항목은 번호 항목이 된다.
+        XCTAssertTrue(OrderedList.outdent(line: "  b. 나", spaces: 2) == (3, "1"))
+        XCTAssertTrue(OrderedList.outdent(line: "    b. 나", spaces: 2) == (2, ""))
+        XCTAssertTrue(OrderedList.outdent(line: "  - 나", spaces: 2) == (2, ""))
+    }
+
+    func testInsertingNestedItemBetweenKeepsOuterNumbers() {
+        // 1. 2. 사이에 Enter 로 생긴 항목을 안쪽 단계로 바꾸면 밀렸던 바깥 번호가 돌아온다.
+        XCTAssertEqual(OrderedList.renumbered("1. 가\n  - 사이\n3. 나\n4. 다", around: 8), "1. 가\n  - 사이\n2. 나\n3. 다")
+        XCTAssertEqual(OrderedList.renumbered("1. 가\n  2. 사이\n3. 나\n4. 다", around: 8), "1. 가\n  a. 사이\n2. 나\n3. 다")
+        // 항목 하나를 지운 뒤.
+        XCTAssertEqual(OrderedList.renumbered("1. 가\n3. 다", around: 0), "1. 가\n2. 다")
     }
 
     func testKeepsTopLevelStartAndStopsAtBlankLine() {
@@ -201,9 +226,94 @@ final class OrderedListTests: XCTestCase {
     }
 
     func testBulletBreaksCountAndWidthChange() {
-        XCTAssertEqual(OrderedList.renumbered("1. a\n  - b\n  3. c\n2. d", around: 0), "1. a\n  - b\n  1. c\n2. d")
+        XCTAssertEqual(OrderedList.renumbered("1. a\n  - b\n  3. c\n2. d", around: 0), "1. a\n  - b\n  a. c\n2. d")
         let nine = (1...9).map { "\($0). x" }.joined(separator: "\n") + "\n9. y"
         XCTAssertTrue(OrderedList.renumbered(nine, around: 0).hasSuffix("\n10. y"))
+    }
+
+    func testLettersOnlyInsideNumberedList() {
+        // 번호 목록 밖의 들여 쓴 "a." 는 건드리지 않는다. 글머리표 아래 번호는 숫자 그대로.
+        XCTAssertEqual(OrderedList.renumber("  c. 그냥 글\n  ex. 예시", around: 0), [])
+        XCTAssertEqual(OrderedList.renumbered("- 가\n  3. 나\n  7. 다", around: 0), "- 가\n  1. 나\n  2. 다")
+        XCTAssertEqual(OrderedList.letters(for: 1), "a")
+        XCTAssertEqual(OrderedList.letters(for: 26), "z")
+        XCTAssertEqual(OrderedList.letters(for: 27), "aa")
+        XCTAssertEqual(OrderedList.letters(for: 702), "zz")
+        for n in [1, 26, 27, 52, 53, 702] { XCTAssertEqual(OrderedList.number(forLetters: OrderedList.letters(for: n)), n) }
+        XCTAssertNil(OrderedList.number(forLetters: "A"))
+    }
+}
+
+final class LetteredListHTMLTests: XCTestCase {
+    func testNestedLettersRenderAsTypeA() {
+        let deep = MarkdownHTML.render("1. 가\n  a. 나\n    i. 다\n    ii. 라")
+        XCTAssertTrue(deep.contains("<ol type=\"a\">\n<li>나\n<ol type=\"i\">\n<li>다</li>\n<li>라</li>\n</ol>"), deep)
+        let html = MarkdownHTML.render("1. 가\n  a. 나\n  b. 다\n2. 라")
+        XCTAssertTrue(html.contains("<ol>\n<li>가\n<ol type=\"a\">\n<li>나</li>\n<li>다</li>\n</ol>\n</li>\n<li>라</li>\n</ol>"), html)
+        XCTAssertTrue(MarkdownHighlighter.tokens(in: "1. 가\n  a. 나").contains(MarkdownToken(.listMarker, NSRange(location: 7, length: 2))))
+    }
+}
+
+final class LineBookmarksTests: XCTestCase {
+    private func shift(_ lines: Set<Int>, _ text: String, _ range: NSRange, _ replacement: String) -> Set<Int> {
+        LineBookmarks.shifted(lines, in: text, replacing: range, with: replacement)
+    }
+
+    func testBookmarksFollowTheirLines() {
+        let text = "가\n나\n다\n라"
+        // 위에서 줄이 늘면 내려가고, 아래에서 늘면 그대로.
+        XCTAssertEqual(shift([2], text, NSRange(location: 1, length: 0), "\n새 줄"), [3])
+        XCTAssertEqual(shift([1], text, NSRange(location: 5, length: 0), "\n새 줄"), [1])
+        // 북마크한 줄 끝에서 Enter 는 그대로, 맨 앞에서 Enter 는 글을 따라 내려간다.
+        XCTAssertEqual(shift([1], text, NSRange(location: 3, length: 0), "\n"), [1])
+        XCTAssertEqual(shift([1], text, NSRange(location: 2, length: 0), "\n"), [2])
+        // 줄 안에서 글자를 고치는 건 영향이 없다.
+        XCTAssertEqual(shift([1, 3], text, NSRange(location: 2, length: 1), "나나"), [1, 3])
+    }
+
+    func testDeletingLines() {
+        let text = "가\n나\n다\n라"
+        // 북마크한 줄을 통째로 지우면 없어지고, 아래 북마크는 올라온다.
+        XCTAssertEqual(shift([1, 3], text, NSRange(location: 2, length: 2), ""), [2])
+        // 위 줄을 지우면 올라온다.
+        XCTAssertEqual(shift([2], text, NSRange(location: 0, length: 4), ""), [0])
+        // 줄 앞에서 지워 윗줄과 붙으면 윗줄로 간다.
+        XCTAssertEqual(shift([2], text, NSRange(location: 3, length: 1), ""), [1])
+        // 여러 줄을 골라 다른 글로 바꾸면 그 안의 북마크는 없어진다.
+        XCTAssertEqual(shift([0, 1, 2, 3], text, NSRange(location: 1, length: 4), "x"), [0, 1])
+    }
+
+    func testEncoding() {
+        XCTAssertEqual(LineBookmarks.encode([11, 2, 0]), "1,3,12")
+        XCTAssertEqual(LineBookmarks.decode("1, 3,12,x,0"), [0, 2, 11])
+        XCTAssertEqual(LineBookmarks.lineCount(of: ""), 1)
+        XCTAssertEqual(LineBookmarks.lineCount(of: "가\n나\n"), 3)
+    }
+
+    func testStoredOnFileAndKeptAcrossSaves() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = NoteLibrary(folder: folder)
+        try library.ensureFolder()
+        let url = try library.create(text: "가\n나\n다", title: "북마크", format: .markdown, created: Date())
+        XCTAssertEqual(library.bookmarks(for: url), [])
+        library.setBookmarks([0, 2], for: url)
+        XCTAssertEqual(library.bookmarks(for: url), [0, 2])
+        try library.write("가\n나\n다\n라", to: url)
+        XCTAssertEqual(library.bookmarks(for: url), [0, 2])
+        let renamed = try library.rename(url, title: "새 이름", format: .markdown)
+        XCTAssertEqual(library.bookmarks(for: renamed), [0, 2])
+        library.setBookmarks([], for: renamed)
+        XCTAssertEqual(library.bookmarks(for: renamed), [])
+    }
+}
+
+final class HangingIndentTests: XCTestCase {
+    func testPrefixesCoverIndentMarkerAndCheckbox() {
+        let text = "보통 줄\n- 하나\n  - [ ] 둘\n10. 열\n  a. 가\n    들여 쓴 줄\n-붙은 글\n"
+        let ns = text as NSString
+        XCTAssertEqual(HangingIndent.prefixes(in: text).map { ns.substring(with: $0) },
+                       ["- ", "  - [ ] ", "10. ", "  a. ", "    "])
     }
 }
 
