@@ -3,13 +3,13 @@
   <channel>
     <title>noteboard</title>
     <item>
-      <title>noteboard 1.4.0</title>
-      <pubDate>Sat, 19 Dec 2026 18:48:06 +0000</pubDate>
-      <sparkle:version>35</sparkle:version>
-      <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+      <title>noteboard 1.4.1</title>
+      <pubDate>Sat, 19 Dec 2026 19:02:18 +0000</pubDate>
+      <sparkle:version>38</sparkle:version>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>chore: 배포 파일을 zip 에서 dmg 로 바꾸기</li><li>feat: 줄 번호를 눌러 줄 선택, ⌥ 클릭으로 북마크, 목록을 고칠 때마다 번호 다시 맞추기</li><li>feat: 번호 목록 안쪽 단계를 a. b. c., i. ii. iii. 로 매기고 넘어간 줄을 내용 자리에 맞추기</li></ul>]]></description>
-      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/907257134" sparkle:edSignature="LGutSGZ/F85p1VtO+1fzkhXyoftNshHJeDa8Ri8C70tnsYxwDoKZrFfLIJQwooHNLM0/RZCoLaxWchYAJKhQAw==" length="1890875" type="application/octet-stream"/>
+      <description><![CDATA[<ul><li>feat: 앱 아이콘을 세리프 n 과 주황 커서로 바꾸기</li></ul>]]></description>
+      <enclosure url="https://api.github.com/repos/jikwon-labs/Noteboard/releases/assets/907306869" sparkle:edSignature="XLZKWIusReHw9nnUP0M1gZvb0Wvv1ZuxhKnkcARxvi0twNkhyvUOlbiuTTBJW1mfSOxUv4mijaWwVvMEramOCQ==" length="2154171" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
