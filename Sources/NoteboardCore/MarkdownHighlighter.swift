@@ -37,11 +37,16 @@ public struct MarkdownToken: Equatable, Sendable {
 
 public enum MarkdownHighlighter {
     public static func tokens(in text: String) -> [MarkdownToken] {
+        tokens(in: text, range: NSRange(location: 0, length: (text as NSString).length), inFence: false)
+    }
+
+    /// `range` 안의 줄만 본다. `range` 는 줄 맨 앞에서 시작해야 하고, `inFence` 는 그 첫 줄이 코드 블록 안인지.
+    public static func tokens(in text: String, range: NSRange, inFence startsInFence: Bool) -> [MarkdownToken] {
         let ns = text as NSString
         var out: [MarkdownToken] = []
-        var inFence = false
-        var loc = 0
-        while loc < ns.length {
+        var inFence = startsInFence
+        var loc = range.location
+        while loc < min(NSMaxRange(range), ns.length) {
             var lineEnd = 0
             var contentsEnd = 0
             ns.getLineStart(nil, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: loc, length: 0))
@@ -52,6 +57,26 @@ public enum MarkdownHighlighter {
             loc = lineEnd
         }
         return out
+    }
+
+    /// 코드 블록을 열거나 닫는 줄(``` 또는 ~~~)의 시작 위치들.
+    public static func fenceLineStarts(in text: String) -> [Int] {
+        let ns = text as NSString
+        var out: [Int] = []
+        for mark in ["```", "~~~"] {
+            var from = 0
+            while from < ns.length {
+                let found = ns.range(of: mark, options: .literal, range: NSRange(location: from, length: ns.length - from))
+                if found.location == NSNotFound { break }
+                var start = 0, end = 0, contentsEnd = 0
+                ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: found.location, length: 0))
+                let line = ns.substring(with: NSRange(location: start, length: contentsEnd - start))
+                if fence.firstMatch(in: line, range: NSRange(location: 0, length: contentsEnd - start)) != nil { out.append(start) }
+                from = end
+            }
+        }
+        // 한 줄에 두 기호가 다 있어도 한 번만 센다.
+        return Set(out).sorted()
     }
 
     private static func processLine(_ line: String, offset: Int, inFence: inout Bool, into out: inout [MarkdownToken]) {

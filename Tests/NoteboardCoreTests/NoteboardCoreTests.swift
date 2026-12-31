@@ -941,3 +941,86 @@ final class SessionStateTests: XCTestCase {
         XCTAssertEqual(WindowGeometry.restoredFrame(inside, visibleFrames: []), inside)
     }
 }
+
+final class RestyleTrackerTests: XCTestCase {
+    /// `old` 를 칠해 둔 상태에서 `new` 로 고쳤을 때 다시 칠하는 글.
+    private func restyled(_ old: String, _ new: String, edited: NSRange) -> String {
+        var tracker = RestyleTracker()
+        _ = tracker.takeRange(in: old, tracksFences: true)
+        let ns = new as NSString
+        tracker.recordEdit(edited, delta: ns.length - (old as NSString).length)
+        return ns.substring(with: tracker.takeRange(in: new, tracksFences: true).range)
+    }
+
+    func testTypingRestylesOnlyThatParagraph() {
+        let old = "# 제목\n- 하나\n- 둘\n끝", new = "# 제목\n- 하나\n- 둘가\n끝"
+        let at = (new as NSString).range(of: "가")
+        XCTAssertEqual(restyled(old, new, edited: at), "- 둘가\n")
+        // AppKit 이 바뀐 범위를 문단 끝(줄바꿈 포함)까지로 알려도 다음 줄은 넣지 않는다.
+        XCTAssertEqual(restyled(old, new, edited: NSRange(location: at.location, length: 2)), "- 둘가\n")
+    }
+
+    func testSplittingAndJoiningLinesRestylesBothHalves() {
+        let joined = "앞\n- 가- 나\n뒤", split = "앞\n- 가\n- 나\n뒤"
+        XCTAssertEqual(restyled(joined, split, edited: NSRange(location: 5, length: 1)), "- 가\n- 나\n")
+        XCTAssertEqual(restyled(split, joined, edited: NSRange(location: 5, length: 0)), "- 가- 나\n")
+        // 줄 맨 앞에 빈 줄을 넣으면 아래 줄은 그대로다.
+        XCTAssertEqual(restyled("앞\n뒤", "앞\n\n뒤", edited: NSRange(location: 2, length: 1)), "\n")
+    }
+
+    func testOpeningFenceRestylesToTheEnd() {
+        var tracker = RestyleTracker()
+        _ = tracker.takeRange(in: "앞\n``\n가\n나", tracksFences: true)
+        let text = "앞\n```\n가\n나"
+        tracker.recordEdit(NSRange(location: 4, length: 1), delta: 1)
+        XCTAssertEqual((text as NSString).substring(with: tracker.takeRange(in: text, tracksFences: true).range), "```\n가\n나")
+        tracker.recordEdit(NSRange(location: 6, length: 1), delta: 0)
+        let next = tracker.takeRange(in: text, tracksFences: true)
+        XCTAssertTrue(next.inFence)
+        XCTAssertEqual((text as NSString).substring(with: next.range), "가\n")
+    }
+
+    func testFenceLineStarts() {
+        XCTAssertEqual(MarkdownHighlighter.fenceLineStarts(in: "```swift\nlet a\n  ~~~ ```\n글 ``` 안\n    ```\n```"), [0, 15, 41])
+        XCTAssertEqual(MarkdownHighlighter.fenceLineStarts(in: "코드 없음"), [])
+    }
+
+    /// 아무렇게나 고쳐도 고친 곳만 다시 본 결과가 전체를 다시 본 결과와 같다. 한글 조합처럼 몇 번 미뤘다가 한꺼번에 칠하는 경우도 섞는다.
+    func testRandomEditsMatchFullPass() {
+        let pieces = ["가", " ", "\n", "\n\n", "```", "`", "~~~\n", "# ", "- [x] ", "  a. ", "1. ", "> ", "**굵게**", "#태그", "\r\n", "\u{2028}", "```\n코드\n```\n", ""]
+        var seed: UInt64 = 7
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        func paint(_ styles: inout [String], _ text: String, _ range: NSRange, _ inFence: Bool) {
+            for i in range.location..<NSMaxRange(range) { styles[i] = "" }
+            for token in MarkdownHighlighter.tokens(in: text, range: range, inFence: inFence) {
+                for i in token.range.location..<NSMaxRange(token.range) { styles[i] += "\(token.style) " }
+            }
+        }
+        for round in 0..<20 {
+            var tracker = RestyleTracker()
+            let text = NSMutableString(string: "# 제목\n본문\n```\n코드\n```\n- 목록\n끝")
+            var styles = [String](repeating: "", count: text.length)
+            let first = tracker.takeRange(in: text as String, tracksFences: true)
+            paint(&styles, text as String, first.range, first.inFence)
+            for step in 0..<150 {
+                let at = random(text.length + 1)
+                let old = NSRange(location: at, length: random(3) == 0 ? min(random(12), text.length - at) : 0)
+                let piece = pieces[random(pieces.count)]
+                let length = (piece as NSString).length
+                text.replaceCharacters(in: old, with: piece)
+                styles.replaceSubrange(old.location..<NSMaxRange(old), with: [String](repeating: "안 칠함", count: length))
+                tracker.recordEdit(NSRange(location: at, length: length), delta: length - old.length)
+                if random(4) == 0 { continue }
+                let next = tracker.takeRange(in: text as String, tracksFences: true)
+                paint(&styles, text as String, next.range, next.inFence)
+                var full = [String](repeating: "", count: text.length)
+                paint(&full, text as String, NSRange(location: 0, length: text.length), false)
+                XCTAssertEqual(styles, full, "\(round)회 \(step)번째")
+                if styles != full { return }
+            }
+        }
+    }
+}

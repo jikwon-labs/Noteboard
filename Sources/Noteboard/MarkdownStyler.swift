@@ -3,11 +3,15 @@ import NoteboardCore
 
 /// 입력하면서 바로 마크다운 꾸밈을 입힌다. 일반 텍스트 모드에서는 기본 글꼴만.
 /// 한글 조합 중에는 건드리지 않고, 조합이 끝나면 다시 칠한다.
+/// 글자를 칠 때는 꾸밈이 달라질 수 있는 문단만 칠한다. 칠한 범위는 줄 자리를 다시 계산하므로 전체를 칠하면 긴 노트에서 입력이 느려진다.
 final class MarkdownStyler: NSObject, NSTextStorageDelegate {
     weak var textView: NSTextView?
     var format: NoteFormat = .markdown
     var fontSize: CGFloat = 13
     private var isStyling = false
+    private var tracker = RestyleTracker()
+    /// 마지막으로 칠한 범위(시험용).
+    private(set) var lastStyledRange = NSRange(location: 0, length: 0)
 
     var baseFont: NSFont { Theme.editorFont(fontSize) }
 
@@ -20,46 +24,56 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters), !isStyling else { return }
+        tracker.recordEdit(editedRange, delta: delta)
         if let tv = textView, tv.hasMarkedText() { return }
-        style(textStorage)
+        styleEdited(textStorage)
     }
 
     /// 전체를 다시 칠한다(포맷·글자 크기를 바꿨을 때).
     func restyle(_ storage: NSTextStorage) {
         storage.beginEditing()
-        style(storage)
+        tracker.reset()
+        styleEdited(storage)
         storage.endEditing()
     }
 
-    private func style(_ storage: NSTextStorage) {
+    /// 지난번에 칠한 뒤로 고친 문단들을 칠한다. 고친 기록이 없으면 전체.
+    private func styleEdited(_ storage: NSTextStorage) {
+        let text = storage.string
+        let (range, inFence) = tracker.takeRange(in: text, tracksFences: format == .markdown)
+        style(storage, text: text, range: range, inFence: inFence)
+    }
+
+    private func style(_ storage: NSTextStorage, text: String, range: NSRange, inFence: Bool) {
         isStyling = true
         defer { isStyling = false }
-        let full = NSRange(location: 0, length: storage.length)
+        lastStyledRange = range
         let base = baseAttributes
-        storage.setAttributes(base, range: full)
+        storage.setAttributes(base, range: range)
         // 편집 처리 중에 typingAttributes 를 바꾸면 글이 비었을 때 AppKit 이 예외를 던진다. 처리가 끝난 뒤에 바꾼다.
         DispatchQueue.main.async { [weak textView] in
             guard let tv = textView, !tv.hasMarkedText() else { return }
             tv.typingAttributes = base
         }
-        if format == .markdown, full.length > 0 {
-            for token in MarkdownHighlighter.tokens(in: storage.string) {
+        if format == .markdown, range.length > 0 {
+            for token in MarkdownHighlighter.tokens(in: text, range: range, inFence: inFence) {
                 guard NSMaxRange(token.range) <= storage.length, token.range.length > 0 else { continue }
                 storage.addAttributes(attributes(for: token.style), range: token.range)
             }
+            applyHangingIndents(to: storage, text: text, range: range, base: base)
         }
-        if format == .markdown, full.length > 0 { applyHangingIndents(to: storage, base: base) }
         // SF Mono 에 없는 한글 등은 대체 글꼴로 바꿔 줘야 보인다. 글꼴을 새로 칠했으니 다시 맞춘다.
-        storage.fixAttributes(in: full)
+        storage.fixAttributes(in: range)
     }
 
     /// 목록 항목·들여 쓴 줄이 길어 줄이 넘어가면 둘째 줄부터 내용이 시작한 자리에 맞춘다.
-    private func applyHangingIndents(to storage: NSTextStorage, base: [NSAttributedString.Key: Any]) {
+    private func applyHangingIndents(to storage: NSTextStorage, text: String, range: NSRange,
+                                     base: [NSAttributedString.Key: Any]) {
         guard let baseParagraph = base[.paragraphStyle] as? NSParagraphStyle else { return }
-        let ns = storage.string as NSString
+        let ns = text as NSString
         let font = baseFont
         var styles: [String: NSParagraphStyle] = [:]
-        for prefix in HangingIndent.prefixes(in: storage.string) {
+        for prefix in HangingIndent.prefixes(in: text, range: range) {
             let key = ns.substring(with: prefix)
             let style: NSParagraphStyle
             if let cached = styles[key] {

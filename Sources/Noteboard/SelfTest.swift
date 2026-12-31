@@ -281,6 +281,9 @@ enum SelfTest {
         list.window?.close()
         check(files().count == 1, "번호 시험 노트는 비우고 닫으면 남지 않는다: \(files())")
 
+        // 3-1-4. 글자를 칠 때 고친 문단만 다시 칠하고(긴 노트에서 느려지지 않게), 결과는 전체를 칠한 것과 같다.
+        checkPartialRestyle(check)
+
         // 3-2. ⌘/ 단축키 보기: 메뉴에 있고, 누를 때마다 열고 닫는다.
         let guideItem = MainMenu.build().items.compactMap(\.submenu).flatMap(\.items)
             .first { $0.action == #selector(AppDelegate.showShortcuts(_:)) }
@@ -968,6 +971,80 @@ enum SelfTest {
 
         print(failures.isEmpty ? "SELFTEST PASSED" : "SELFTEST FAILED (\(failures.count))")
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    private static func checkPartialRestyle(_ check: (Bool, String) -> Void) {
+        let c = NoteCenter.shared.newNote()
+        let tv = c.editorTextView
+        guard let storage = tv.textStorage, let styler = storage.delegate as? MarkdownStyler,
+              let lm = tv.layoutManager, let tc = tv.textContainer else { return check(false, "꾸밈 시험 노트를 연다") }
+        /// 같은 글을 처음부터 전체 칠한 것과 글꼴·색·문단 모양이 같은지.
+        func matchesFullStyle() -> Bool {
+            let fresh = NSTextStorage(string: storage.string)
+            let full = MarkdownStyler()
+            full.format = styler.format
+            full.fontSize = styler.fontSize
+            full.restyle(fresh)
+            return NSAttributedString(attributedString: storage).isEqual(to: NSAttributedString(attributedString: fresh))
+        }
+        let sample = "# 제목\n보통 글 **굵게** `코드`\n- [ ] 할 일\n  - 안쪽 항목 #태그\n1. 하나\n2. 둘\n> 인용\n```\nlet a = 1\n```\n끝 줄\n"
+        tv.insertText(String(repeating: sample, count: 30), replacementRange: NSRange(location: 0, length: 0))
+        let end = NSRange(location: storage.length, length: 0)
+        tv.insertText("가", replacementRange: end)
+        check(styler.lastStyledRange == NSRange(location: end.location, length: 1),
+              "긴 노트 끝에 글자를 치면 그 줄만 다시 칠한다: \(styler.lastStyledRange) / \(storage.length)")
+
+        let middle = (storage.string as NSString).range(of: "글 **굵게**").location
+        tv.insertText("가", replacementRange: NSRange(location: middle, length: 0))
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: middle, length: 0))
+        check(styler.lastStyledRange == paragraph,
+              "위쪽 문단 가운데에 글자를 치면 그 문단만 다시 칠한다: \(styler.lastStyledRange) / \(paragraph)")
+        check(lm.firstUnlaidCharacterIndex() == storage.length, "그 아래 줄들의 자리는 다시 계산하지 않는다")
+
+        // 한글 조합: 조합 중에는 미루고, 글자가 정해지면 칠한다. 조합만 끝낸 뒤 다른 줄을 고쳐도 빠지지 않는다.
+        let none = NSRange(location: NSNotFound, length: 0)
+        tv.setSelectedRange(NSRange(location: 1, length: 0))
+        tv.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        tv.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        tv.insertText("한", replacementRange: none)
+        check(matchesFullStyle(), "한글을 조합해 넣은 뒤 꾸밈이 맞다")
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        tv.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        tv.unmarkText()
+        tv.insertText("나", replacementRange: NSRange(location: storage.length, length: 0))
+        check(matchesFullStyle(), "조합만 끝내고 다른 줄을 고쳐도 꾸밈이 맞다")
+
+        tv.selectAll(nil)
+        tv.insertText(String(repeating: sample, count: 3), replacementRange: tv.selectedRange())
+        let pieces = ["가", " ", "\n", "```", "`", "~~~\n", "# ", "- [x] ", "  ", "3. ", "> ", "**", "#태그 ", "😀", "```\n코드\n```\n", ""]
+        var seed: UInt64 = 11
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        var wrongAt: Int?
+        for step in 0..<300 where wrongAt == nil {
+            let ns = storage.string as NSString
+            let at = random(ns.length + 1)
+            let range = ns.rangeOfComposedCharacterSequences(for: NSRange(location: at, length: random(3) == 0 ? min(random(15), ns.length - at) : 0))
+            tv.setSelectedRange(range)
+            tv.apply(TextEdit(range: range, replacement: pieces[random(pieces.count)]))
+            if step % 10 == 9 { tv.undoManager?.undo() }
+            if !matchesFullStyle() { wrongAt = step }
+        }
+        check(wrongAt == nil, "아무렇게나 300번 고치고 실행 취소해도 전체를 칠한 것과 꾸밈이 같다\(wrongAt.map { " (\($0)번째에서 다름)" } ?? "")")
+
+        // 줄 자리도 처음부터 다시 계산한 것과 같다.
+        lm.ensureLayout(for: tc)
+        let used = lm.usedRect(for: tc)
+        lm.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
+        lm.ensureLayout(for: tc)
+        check(abs(lm.usedRect(for: tc).height - used.height) < 0.5, "글 높이가 처음부터 다시 계산한 것과 같다")
+
+        tv.undoManager?.removeAllActions()
+        tv.selectAll(nil)
+        tv.insertText("", replacementRange: tv.selectedRange())
+        c.window?.close()
     }
 
     private static func findHandle(in view: NSView?) -> SplitHandleView? {
