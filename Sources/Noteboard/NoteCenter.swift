@@ -7,6 +7,7 @@ final class NoteCenter {
 
     private(set) var library: NoteLibrary
     private(set) var summaries: [NoteSummary] = []
+    private let cache = SummaryCache()
     private(set) var controllers: [NoteWindowController] = [] {
         didSet { updateActivationPolicy() }
     }
@@ -45,7 +46,7 @@ final class NoteCenter {
     // MARK: - 목록
 
     func reload() {
-        summaries = library.list()
+        summaries = library.list(cache: cache)
         NotificationCenter.default.post(name: .notesChanged, object: nil)
     }
 
@@ -113,20 +114,19 @@ final class NoteCenter {
 
     /// 열린 노트를 앞에 있는 창부터, 같은 창 안에서는 탭 순서대로.
     var orderedControllers: [NoteWindowController] {
-        let front = NSApp.orderedWindows
-        func rank(_ c: NoteWindowController) -> Int {
+        var front: [ObjectIdentifier: Int] = [:]
+        for (n, window) in NSApp.orderedWindows.enumerated() { front[ObjectIdentifier(window)] = n }
+        // 비교할 때마다 찾지 않게 노트마다 (창 순서, 탭 순서, 연 순서)를 미리 정해 둔다.
+        var tabIndex: [ObjectIdentifier: Int] = [:]
+        var seen = Set<ObjectIdentifier>()
+        for set in controllers.compactMap(\.tabSet) where seen.insert(ObjectIdentifier(set)).inserted {
+            for (n, c) in set.controllers.enumerated() { tabIndex[ObjectIdentifier(c)] = n }
+        }
+        return controllers.enumerated().map { n, c in
             let shown = c.tabSet?.selectedController?.window ?? c.window
-            return front.firstIndex { $0 === shown } ?? Int.max
-        }
-        func tabIndex(_ c: NoteWindowController) -> Int {
-            c.tabSet?.controllers.firstIndex { $0 === c } ?? 0
-        }
-        return controllers.enumerated().sorted { l, r in
-            let (a, b) = (rank(l.element), rank(r.element))
-            if a != b { return a < b }
-            let (ta, tb) = (tabIndex(l.element), tabIndex(r.element))
-            return ta != tb ? ta < tb : l.offset < r.offset
-        }.map(\.element)
+            let rank = shown.flatMap { front[ObjectIdentifier($0)] } ?? Int.max
+            return (key: (rank, tabIndex[ObjectIdentifier(c)] ?? 0, n), controller: c)
+        }.sorted { $0.key < $1.key }.map(\.controller)
     }
 
     /// 노트 창을 전부 앞으로(전역 단축키, 메뉴바). 다른 앱 뒤에 묻힌 창, 숨은 창, 최소화한 창도 꺼낸다. 겹친 순서는 그대로.
@@ -248,7 +248,8 @@ final class NoteCenter {
     // MARK: - 고정
 
     func isPinned(_ url: URL) -> Bool {
-        summaries.first { $0.url.standardizedFileURL == url.standardizedFileURL }?.pinned ?? libraryFor(url).isPinned(url)
+        let id = url.standardizedFileURL.path
+        return summaries.first { $0.id == id }?.pinned ?? libraryFor(url).isPinned(url)
     }
 
     func setPinned(_ pinned: Bool, for url: URL) {
@@ -344,20 +345,20 @@ final class NoteCenter {
     }
 
     /// 그림 노트 저장. 파일이 없으면 만든다.
-    func save(_ drawing: DrawingDocument, data: Data) {
+    func save(_ drawing: DrawingDocument, data: Data) -> Bool {
         do {
             if let url = drawing.fileURL {
                 try libraryFor(url).write(data: data, to: url)
             } else {
                 drawing.fileURL = try library.create(data: data, title: drawing.title, format: .drawing, created: drawing.created)
             }
-            drawing.isDirty = false
             drawing.knownModificationDate = drawing.fileURL.flatMap { library.modificationDate(of: $0) }
         } catch {
             NSLog("noteboard: 그림 저장 실패 \(error)")
-            return
+            return false
         }
         scheduleReload()
+        return true
     }
 
     private func scheduleReload() {

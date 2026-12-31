@@ -38,9 +38,9 @@ final class DrawingPanelView: NSView {
             NSLayoutConstraint.activate([b.widthAnchor.constraint(equalToConstant: 14), b.heightAnchor.constraint(equalToConstant: 14)])
             swatches.append(b)
         }
-        widthButton = Self.toolButton("lineweight", label: "굵기", target: self, action: #selector(showWidthMenu(_:)))
-        eraserButton = Self.toolButton("eraser", label: "지우개 (E)", target: self, action: #selector(toggleEraser(_:)))
-        let clearButton = Self.toolButton("trash", label: "모두 지우기", target: self, action: #selector(clearCanvas(_:)))
+        widthButton = NSButton.symbol("lineweight", label: "굵기", width: 22, target: self, action: #selector(showWidthMenu(_:)))
+        eraserButton = NSButton.symbol("eraser", label: "지우개 (E)", width: 22, target: self, action: #selector(toggleEraser(_:)))
+        let clearButton = NSButton.symbol("trash", label: "모두 지우기", width: 22, target: self, action: #selector(clearCanvas(_:)))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         toolbar.setViews(swatches + [spacer, widthButton, eraserButton, clearButton], in: .leading)
@@ -76,23 +76,6 @@ final class DrawingPanelView: NSView {
         ])
     }
 
-    static func toolButton(_ symbol: String, label: String, target: AnyObject, action: Selector) -> NSButton {
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(config) ?? NSImage()
-        let b = NSButton(image: image, target: target, action: action)
-        b.isBordered = false
-        b.bezelStyle = .regularSquare
-        b.imagePosition = .imageOnly
-        b.contentTintColor = Theme.buttonIdle
-        b.toolTip = label
-        b.setAccessibilityLabel(label)
-        b.wantsLayer = true
-        b.layer?.cornerRadius = 5
-        b.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([b.widthAnchor.constraint(equalToConstant: 22), b.heightAnchor.constraint(equalToConstant: 22)])
-        return b
-    }
-
     private func updateTools() {
         for (i, b) in swatches.enumerated() {
             let selected = !canvas.isErasing && CanvasView.colors[i].color == canvas.pen.color
@@ -113,7 +96,6 @@ final class DrawingPanelView: NSView {
     @objc func pickColor(_ sender: NSButton) {
         canvas.pen.color = CanvasView.colors[sender.tag].color
         canvas.isErasing = false
-        updateTools()
     }
 
     /// 굵기 고르기: 세 가지를 실제 선 모양으로 보여 주고, 지금 것에 체크.
@@ -141,7 +123,6 @@ final class DrawingPanelView: NSView {
     func setWidth(_ width: CGFloat) {
         canvas.pen.width = width
         canvas.isErasing = false
-        updateTools()
     }
 
     /// 가로선 하나로 굵기를 보여 주는 그림.
@@ -163,7 +144,6 @@ final class DrawingPanelView: NSView {
 
     @objc func toggleEraser(_ sender: Any?) {
         canvas.isErasing.toggle()
-        updateTools()
     }
 
     @objc func clearCanvas(_ sender: Any?) {
@@ -178,7 +158,6 @@ final class DrawingPanelView: NSView {
         if let n = Int(ch), (1...CanvasView.colors.count).contains(n) {
             canvas.pen.color = CanvasView.colors[n - 1].color
             canvas.isErasing = false
-            updateTools()
             return true
         }
         return false

@@ -1,15 +1,25 @@
 import AppKit
+import NoteboardCore
 
 /// 왼쪽 줄 번호. 자동 줄바꿈된 긴 줄도 번호는 하나로 센다. 커서가 있는 줄 번호는 밝게.
 /// 번호를 누르면 그 줄 전체를, 끌면 여러 줄을 고른다. ⌥ 를 누르고 누르면 북마크.
 final class LineNumberRulerView: NSRulerView {
     private weak var textView: EditorTextView?
     var textFont: NSFont = Theme.editorFont(13) {
-        didSet { numberFont = .monospacedDigitSystemFont(ofSize: max(9, textFont.pointSize - 1.5), weight: .regular); invalidateLines() }
+        didSet {
+            guard textFont != oldValue else { return }
+            numberFont = .monospacedDigitSystemFont(ofSize: max(9, textFont.pointSize - 1.5), weight: .regular)
+            digitWidth = Self.digitWidth(numberFont)
+            linesChanged()
+        }
     }
     private var numberFont: NSFont = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-    private var lineStarts: [Int] = [0]
-    private var cacheValid = false
+    /// 숫자 하나의 폭(고정폭 숫자라 모두 같다).
+    private lazy var digitWidth = Self.digitWidth(numberFont)
+
+    private static func digitWidth(_ font: NSFont) -> CGFloat {
+        ("8" as NSString).size(withAttributes: [.font: font]).width
+    }
 
     init(textView: EditorTextView, scrollView: NSScrollView) {
         self.textView = textView
@@ -25,36 +35,12 @@ final class LineNumberRulerView: NSRulerView {
     override var isFlipped: Bool { true }
     override var requiredThickness: CGFloat { ruleThickness }
 
-    func invalidateLines() {
-        cacheValid = false
-        rebuildIfNeeded()
-        let digits = max(2, String(lineStarts.count).count)
-        let digitWidth = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
+    /// 글이나 글자 크기가 바뀐 뒤에 부른다. 줄 수 자릿수에 폭을 맞추고 다시 그린다.
+    func linesChanged() {
+        let digits = max(2, String(textView?.lineIndex.count ?? 1).count)
         let thickness = ceil(CGFloat(digits) * digitWidth + 20)
         if abs(thickness - ruleThickness) > 0.5 { ruleThickness = thickness }
         needsDisplay = true
-    }
-
-    private func rebuildIfNeeded() {
-        guard !cacheValid, let tv = textView else { return }
-        var starts = [0]
-        var index = 0
-        for unit in tv.string.utf16 {
-            index += 1
-            if unit == 10 { starts.append(index) }
-        }
-        lineStarts = starts
-        cacheValid = true
-    }
-
-    private func lineIndex(for char: Int) -> Int {
-        var lo = 0
-        var hi = lineStarts.count - 1
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2
-            if lineStarts[mid] <= char { lo = mid } else { hi = mid - 1 }
-        }
-        return lo
     }
 
     // MARK: 줄 번호를 눌러 줄 고르기
@@ -65,8 +51,7 @@ final class LineNumberRulerView: NSRulerView {
     /// 자 안의 높이 y 에 있는 줄 전체(줄바꿈 포함)의 글자 범위.
     func lineRange(atRulerY y: CGFloat) -> NSRange? {
         guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
-        rebuildIfNeeded()
-        let ns = tv.string as NSString
+        let ns = tv.liveText
         guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
         let containerY = convert(NSPoint(x: 0, y: y), to: tv).y - tv.textContainerOrigin.y
         // 줄바꿈으로 끝난 글의 마지막 빈 줄.
@@ -83,7 +68,7 @@ final class LineNumberRulerView: NSRulerView {
         // ⌥ 를 누르고 누르면 그 줄에 북마크를 붙이거나 뗀다.
         if event.modifierFlags.contains(.option) {
             dragAnchor = nil
-            tv.toggleBookmark(line: lineIndex(for: line.location))
+            tv.toggleBookmark(line: tv.lineIndex.line(at: line.location))
             return
         }
         // ⇧ 를 누르고 누르면 지금 고른 곳에서 이 줄까지.
@@ -129,18 +114,24 @@ final class LineNumberRulerView: NSRulerView {
         bounds.fill()
         guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer,
               let clip = scrollView?.contentView else { return }
-        rebuildIfNeeded()
 
-        let length = (tv.string as NSString).length
+        let text = tv.liveText
+        let length = text.length
+        let lineStarts = tv.lineIndex.starts
         let visible = clip.bounds
         let yOffset = convert(NSPoint.zero, from: tv).y
         let containerY = tv.textContainerOrigin.y
-        let caretLine = lineIndex(for: min(tv.selectedRange().location, length))
+        let caretLine = tv.lineIndex.line(at: min(tv.selectedRange().location, length))
         let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let ascender = numberFont.ascender
 
-        var line = lineIndex(for: chars.location)
+        let editorAscender = tv.textFont.ascender
+        let attributes = [Theme.lineNumber, Theme.currentLineNumber, Theme.accent].map {
+            [NSAttributedString.Key.font: numberFont, .foregroundColor: $0] as [NSAttributedString.Key: Any]
+        }
+
+        var line = tv.lineIndex.line(at: chars.location)
         while line < lineStarts.count {
             let start = lineStarts[line]
             if start > NSMaxRange(chars) && start < length { break }
@@ -149,25 +140,22 @@ final class LineNumberRulerView: NSRulerView {
                 // 마지막 빈 줄(줄바꿈 뒤)이나 아예 빈 노트.
                 let extra = lm.extraLineFragmentRect
                 if extra.isEmpty && length > 0 { break }
-                baseline = extra.minY + tv.textFont.ascender
+                baseline = extra.minY + editorAscender
             } else {
                 let glyph = lm.glyphIndexForCharacter(at: start)
                 let fragment = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
-                let isEmptyLine = (tv.string as NSString).character(at: start) == 10
+                let isEmptyLine = text.character(at: start) == 10
                 // 빈 줄은 줄바꿈 글리프 위치가 엉뚱하게 나와서 글꼴 기준으로 잡는다.
-                baseline = fragment.minY + (isEmptyLine ? tv.textFont.ascender : lm.location(forGlyphAt: glyph).y)
+                baseline = fragment.minY + (isEmptyLine ? editorAscender : lm.location(forGlyphAt: glyph).y)
             }
             let y = baseline + containerY + yOffset - ascender
             if y > bounds.maxY { break }
-            let label = "\(line + 1)" as NSString
+            let label = String(line + 1)
             let marked = tv.bookmarks.contains(line)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: numberFont,
-                .foregroundColor: marked ? Theme.accent : (line == caretLine ? Theme.currentLineNumber : Theme.lineNumber),
-            ]
+            let attrs = attributes[marked ? 2 : (line == caretLine ? 1 : 0)]
             if marked { drawBookmark(top: y + (numberFont.ascender - numberFont.capHeight)) }
-            let width = label.size(withAttributes: attrs).width
-            label.draw(at: NSPoint(x: ruleThickness - 10 - width, y: y), withAttributes: attrs)
+            let width = CGFloat(label.count) * digitWidth
+            (label as NSString).draw(at: NSPoint(x: ruleThickness - 10 - width, y: y), withAttributes: attrs)
             line += 1
             if start >= length { break }
         }

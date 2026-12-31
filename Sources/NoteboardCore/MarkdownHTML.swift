@@ -33,8 +33,9 @@ public enum MarkdownHTML {
         while i < lines.endIndex {
             let line = lines[i]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let scan = LineScan(line)
 
-            if let fenceMatch = match(fenceRegex, line) {
+            if scan.mayBeFence, let fenceMatch = match(fenceRegex, line) {
                 flushParagraph()
                 let marker = fenceMatch[1]
                 let lang = fenceMatch[2].trimmingCharacters(in: .whitespaces)
@@ -54,20 +55,20 @@ public enum MarkdownHTML {
                 i += 1
                 continue
             }
-            if let h = match(headingRegex, line) {
+            if scan.mayBeHeading, let h = match(headingRegex, line) {
                 flushParagraph()
                 let level = h[1].count
                 html += "<h\(level)>" + inline(h[2]) + "</h\(level)>\n"
                 i += 1
                 continue
             }
-            if MarkdownHighlighter.hr.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil {
+            if scan.mayBeRule, MarkdownHighlighter.hr.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil {
                 flushParagraph()
                 html += "<hr>\n"
                 i += 1
                 continue
             }
-            if match(quoteRegex, line) != nil {
+            if scan.mayBeQuote, match(quoteRegex, line) != nil {
                 flushParagraph()
                 var inner: [String] = []
                 while i < lines.endIndex, let q = match(quoteRegex, lines[i]) {
@@ -109,15 +110,16 @@ public enum MarkdownHTML {
     }
 
     private static func listItem(_ line: String) -> ListItem? {
-        if let m = match(bulletRegex, line) {
+        let scan = LineScan(line)
+        if scan.mayBeBullet, let m = match(bulletRegex, line) {
             var task: Bool?
             if !m[3].isEmpty { task = m[3].lowercased().contains("x") }
             return ListItem(indent: indentWidth(m[1]), ordered: false, start: 1, content: m[4], task: task)
         }
-        if let m = match(orderedRegex, line) {
+        if scan.mayBeOrdered, let m = match(orderedRegex, line) {
             return ListItem(indent: indentWidth(m[1]), ordered: true, start: Int(m[2]) ?? 1, content: m[3], task: nil)
         }
-        if let m = match(letteredRegex, line) {
+        if scan.mayBeLettered, let m = match(letteredRegex, line) {
             return ListItem(indent: indentWidth(m[1]), ordered: true, start: 1,
                             content: m[3], task: nil, lettered: true)
         }
@@ -219,7 +221,8 @@ public enum MarkdownHTML {
     // MARK: - 줄 안의 꾸밈
 
     public static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
+        guard s.utf8.contains(where: { $0 == 38 || $0 == 60 || $0 == 62 || $0 == 34 }) else { return s }
+        return s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
@@ -227,29 +230,36 @@ public enum MarkdownHTML {
 
     static func inline(_ raw: String) -> String {
         var s = escape(raw)
+        // 기호가 없는 줄은 그 정규식을 돌리지 않는다. 바꿔 넣는 HTML 에는 이 기호들이 새로 생기지 않는다.
+        let scan = LineScan(raw)
         // 코드 조각은 안쪽을 꾸미지 않도록 자리 표시로 빼 둔다.
         var codes: [String] = []
-        s = replace(codeRegex, in: s) { groups in
-            codes.append(groups[2])
-            return "\u{1}\(codes.count - 1)\u{1}"
+        if scan.hasBacktick {
+            s = replace(codeRegex, in: s) { groups in
+                codes.append(groups[2])
+                return "\u{1}\(codes.count - 1)\u{1}"
+            }
         }
-        s = replace(WikiLink.regex, in: s) { g in
-            let title = g[1].trimmingCharacters(in: .whitespaces)
-            return "<a class=\"wiki\" href=\"\(wikiURL(title))\">\(title)</a>"
+        if scan.hasBracket {
+            s = replace(WikiLink.regex, in: s) { g in
+                let title = g[1].trimmingCharacters(in: .whitespaces)
+                return "<a class=\"wiki\" href=\"\(wikiURL(title))\">\(title)</a>"
+            }
+            s = replace(linkRegex, in: s) { g in
+                "<a href=\"\(safeURL(g[2]))\">\(g[1])</a>"
+            }
         }
-        s = replace(linkRegex, in: s) { g in
-            "<a href=\"\(safeURL(g[2]))\">\(g[1])</a>"
+        if s.contains("://") { s = replace(autolinkRegex, in: s) { g in "<a href=\"\(g[0])\">\(g[0])</a>" } }
+        if scan.hasStar || scan.hasUnderscore { s = replace(MarkdownHighlighter.bold, in: s) { g in "<strong>\(g[2])</strong>" } }
+        if scan.hasStar { s = replace(MarkdownHighlighter.italicStar, in: s) { g in "<em>\(g[1])</em>" } }
+        if scan.hasUnderscore { s = replace(MarkdownHighlighter.italicUnderscore, in: s) { g in "<em>\(g[1])</em>" } }
+        if scan.hasTilde { s = replace(MarkdownHighlighter.strike, in: s) { g in "<del>\(g[1])</del>" } }
+        if scan.hasHash { s = replaceTags(in: s) }
+        if codes.isEmpty { return s }
+        // 자리 표시는 한 번에 되돌린다(조각마다 줄 전체를 다시 훑지 않게).
+        return replace(codeMarkRegex, in: s) { g in
+            Int(g[1]).flatMap { codes.indices.contains($0) ? "<code>\(codes[$0])</code>" : nil } ?? g[0]
         }
-        s = replace(autolinkRegex, in: s) { g in "<a href=\"\(g[0])\">\(g[0])</a>" }
-        s = replace(MarkdownHighlighter.bold, in: s) { g in "<strong>\(g[2])</strong>" }
-        s = replace(MarkdownHighlighter.italicStar, in: s) { g in "<em>\(g[1])</em>" }
-        s = replace(MarkdownHighlighter.italicUnderscore, in: s) { g in "<em>\(g[1])</em>" }
-        s = replace(MarkdownHighlighter.strike, in: s) { g in "<del>\(g[1])</del>" }
-        s = replaceTags(in: s)
-        for (n, code) in codes.enumerated() {
-            s = s.replacingOccurrences(of: "\u{1}\(n)\u{1}", with: "<code>\(code)</code>")
-        }
-        return s
     }
 
     /// 미리보기에서 `[[제목]]` 을 누르면 이 주소로 이동하려 하고, 앱이 가로채서 그 노트를 연다.
@@ -331,6 +341,7 @@ public enum MarkdownHTML {
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
     private static let codeRegex = try! NSRegularExpression(pattern: #"(`+)(.+?)\1"#)
+    private static let codeMarkRegex = try! NSRegularExpression(pattern: "\u{1}([0-9]+)\u{1}")
     private static let linkRegex = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]*)\)"#)
     private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>])\bhttps?://[^\s<]+"#)
 }

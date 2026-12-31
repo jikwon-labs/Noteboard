@@ -5,7 +5,7 @@ import AppKit
 ///
 /// 좌표는 두 가지다. 보기 좌표(이 보기의 왼쪽 위가 0)와 그림 좌표(그림 전체의 기준점이 0).
 /// 마우스 가운데 버튼으로 끌거나 두 손가락으로 쓸면 보기가 그림 위를 움직인다(`offset`).
-/// 비트맵은 선을 그은 자리까지 늘어난다(왼쪽·위로도).
+/// 그림은 보이는 자리와 선을 그은 자리까지 늘어난다(왼쪽·위로도). 비트맵은 처음 그릴 때 만들고, 넓히는 일도 그리거나 저장할 때 한다.
 final class CanvasView: NSView {
     struct Pen: Equatable {
         var color: NSColor
@@ -38,6 +38,8 @@ final class CanvasView: NSView {
     private var bitmap: CGContext?
     /// 비트맵이 덮는 영역(그림 좌표, pt).
     private var bitmapRect: CGRect = .zero
+    /// 그림이 덮어야 하는 영역(그림 좌표, pt). 창을 넓히면 여기만 넓어지고 비트맵은 필요할 때 따라간다.
+    private var canvasRect: CGRect = .zero
     /// 보기 왼쪽 위가 그림 좌표의 어디인지. 화면을 움직이면 바뀐다.
     private(set) var offset: CGPoint = .zero
     /// 비트맵 1pt 당 픽셀 수.
@@ -54,11 +56,11 @@ final class CanvasView: NSView {
 
     // MARK: - 비트맵
 
-    private var visibleCanvasRect: CGRect { CGRect(origin: offset, size: bounds.size) }
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     private static func makeContext(pixelWidth: Int, pixelHeight: Int) -> CGContext? {
         let ctx = CGContext(data: nil, width: max(pixelWidth, 1), height: max(pixelHeight, 1), bitsPerComponent: 8,
-                            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bytesPerRow: 0, space: colorSpace,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         ctx?.setLineCap(.round)
         ctx?.setLineJoin(.round)
@@ -71,22 +73,73 @@ final class CanvasView: NSView {
         ensureCanvas(covering: CGRect(origin: offset, size: size))
     }
 
-    /// 비트맵이 이 영역(그림 좌표)을 덮게 늘린다. 줄이지는 않고, 있던 그림은 제자리에 둔다.
+    /// 그림이 이 영역(그림 좌표)을 덮게 넓힌다. 줄이지는 않는다.
     private func ensureCanvas(covering rect: CGRect) {
         guard rect.width > 0, rect.height > 0 else { return }
+        canvasRect = (canvasRect.isEmpty ? rect : canvasRect.union(rect)).integral
+    }
+
+    /// 비트맵을 그림 크기에 맞춘다. 있던 그림은 제자리에 둔다.
+    private func fitBitmap() {
+        guard !canvasRect.isEmpty, bitmap == nil || bitmapRect != canvasRect else { return }
         if bitmap == nil { scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
-        let wanted = (bitmap == nil ? rect : bitmapRect.union(rect)).integral
-        if bitmap != nil, wanted == bitmapRect { return }
-        guard let ctx = Self.makeContext(pixelWidth: Int((wanted.width * scale).rounded(.up)),
-                                         pixelHeight: Int((wanted.height * scale).rounded(.up))) else { return }
-        if let old = bitmap?.makeImage() {
-            // CG 픽셀 좌표는 아래가 0 이다.
-            let x = (bitmapRect.minX - wanted.minX) * scale
-            let y = (wanted.maxY - bitmapRect.maxY) * scale
-            ctx.draw(old, in: CGRect(x: x, y: y, width: CGFloat(old.width), height: CGFloat(old.height)))
+        guard let ctx = Self.makeContext(pixelWidth: Int((canvasRect.width * scale).rounded(.up)),
+                                         pixelHeight: Int((canvasRect.height * scale).rounded(.up))) else {
+            // 메모리가 모자라 못 넓히면 있던 만큼만 쓴다.
+            if bitmap != nil { canvasRect = bitmapRect }
+            return
         }
+        let old = pixels(in: bitmapRect.intersection(canvasRect))
         bitmap = ctx
-        bitmapRect = wanted
+        bitmapRect = canvasRect
+        if let old { put(old) }
+    }
+
+    /// 그림의 네모난 한 조각(그림 좌표)과 그 픽셀.
+    private struct Pixels {
+        var rect: CGRect
+        var width: Int
+        var height: Int
+        var data: Data
+
+        var image: CGImage? {
+            guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                           space: CanvasView.colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
+    /// 비트맵에서 이 자리(그림 좌표)의 픽셀만 복사한다. 비트맵 밖이면 nil.
+    /// 통째로 `makeImage()` 하면 다음 선을 그을 때마다 그림 전체가 복사된다.
+    private func pixels(in rect: CGRect) -> Pixels? {
+        guard let ctx = bitmap, let base = ctx.data else { return nil }
+        let area = rect.integral.intersection(bitmapRect)
+        guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
+        let x = Int(((area.minX - bitmapRect.minX) * scale).rounded()), y = Int(((area.minY - bitmapRect.minY) * scale).rounded())
+        let width = min(Int((area.width * scale).rounded()), ctx.width - x)
+        let height = min(Int((area.height * scale).rounded()), ctx.height - y)
+        guard width > 0, height > 0 else { return nil }
+        var data = Data(count: width * height * 4)
+        data.withUnsafeMutableBytes { out in
+            for row in 0..<height {
+                memcpy(out.baseAddress! + row * width * 4, base + (y + row) * ctx.bytesPerRow + x * 4, width * 4)
+            }
+        }
+        return Pixels(rect: area, width: width, height: height, data: data)
+    }
+
+    /// 복사해 둔 픽셀을 제자리에 그대로 덮어쓴다.
+    private func put(_ pixels: Pixels) {
+        guard let ctx = bitmap, let image = pixels.image else { return }
+        ctx.saveGState()
+        ctx.setBlendMode(.copy)
+        ctx.interpolationQuality = .none
+        // CG 픽셀 좌표는 아래가 0 이다.
+        ctx.draw(image, in: CGRect(x: (pixels.rect.minX - bitmapRect.minX) * scale,
+                                   y: CGFloat(ctx.height - pixels.height) - (pixels.rect.minY - bitmapRect.minY) * scale,
+                                   width: CGFloat(pixels.width), height: CGFloat(pixels.height)))
+        ctx.restoreGState()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -157,9 +210,11 @@ final class CanvasView: NSView {
         scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         bitmap = nil
+        canvasRect = .zero
         offset = .zero
         history.removeAllActions()
         ensureCanvas(covering: CGRect(origin: .zero, size: size).union(CGRect(origin: .zero, size: bounds.size)))
+        fitBitmap()
         guard let ctx = bitmap else { return }
         ctx.draw(image, in: CGRect(x: 0, y: CGFloat(ctx.height - image.height), width: CGFloat(image.width), height: CGFloat(image.height)))
         hasContent = true
@@ -167,16 +222,26 @@ final class CanvasView: NSView {
     }
 
     /// 어두운 배경을 깐 PNG. 화면 배율에 맞춰 PNG 에 해상도(DPI)도 적어 둔다.
-    func pngData() -> Data? {
-        guard let ctx = bitmap, let image = ctx.makeImage(),
-              let out = Self.makeContext(pixelWidth: ctx.width, pixelHeight: ctx.height) else { return nil }
-        out.setFillColor(Theme.background.cgColor)
-        out.fill(CGRect(x: 0, y: 0, width: out.width, height: out.height))
-        out.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard let flat = out.makeImage() else { return nil }
-        let rep = NSBitmapImageRep(cgImage: flat)
-        rep.size = bitmapRect.size
-        return rep.representation(using: .png, properties: [:])
+    func pngData() -> Data? { pngEncoder()?() }
+
+    /// 지금 그림을 복사해 두고, 그것을 PNG 로 바꾸는 일을 돌려준다. 오래 걸리므로 자동 저장은 이 일을 다른 스레드에서 한다.
+    func pngEncoder() -> (() -> Data?)? {
+        fitBitmap()
+        guard let copy = pixels(in: bitmapRect) else { return nil }
+        let size = bitmapRect.size
+        let background = Theme.background.cgColor
+        return {
+            guard let image = copy.image,
+                  let out = Self.makeContext(pixelWidth: copy.width, pixelHeight: copy.height) else { return nil }
+            let full = CGRect(x: 0, y: 0, width: copy.width, height: copy.height)
+            out.setFillColor(background)
+            out.fill(full)
+            out.draw(image, in: full)
+            guard let flat = out.makeImage() else { return nil }
+            let rep = NSBitmapImageRep(cgImage: flat)
+            rep.size = size
+            return rep.representation(using: .png, properties: [:])
+        }
     }
 
     // MARK: - 실행 취소
@@ -205,6 +270,7 @@ final class CanvasView: NSView {
     func reset() {
         bitmap = nil
         bitmapRect = .zero
+        canvasRect = .zero
         offset = .zero
         hasContent = false
         points = []
@@ -213,29 +279,47 @@ final class CanvasView: NSView {
         needsDisplay = true
     }
 
-    private struct Snapshot {
-        var image: CGImage?
-        var rect: CGRect
+    /// 실행 취소 하나. 그림 전체가 아니라 바뀐 네모만 들고 있는다(전체를 40번 들고 있으면 큰 창에서 메모리를 수백 MB 쓴다).
+    private struct Change {
+        var pixels: Pixels?
+        var isCompressed = false
+        /// 그때 그림이 덮던 영역.
+        var canvasRect: CGRect
         var hadContent: Bool
     }
 
-    private func snapshot() -> Snapshot { Snapshot(image: bitmap?.makeImage(), rect: bitmapRect, hadContent: hasContent) }
-
-    private func restore(_ state: Snapshot) {
-        let current = snapshot()
-        undoManager?.registerUndo(withTarget: self) { $0.restore(current) }
-        if let image = state.image, let ctx = Self.makeContext(pixelWidth: image.width, pixelHeight: image.height) {
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            bitmap = ctx
-            bitmapRect = state.rect
+    private func change(in rect: CGRect, canvasRect: CGRect) -> Change {
+        var out = Change(pixels: pixels(in: rect), canvasRect: canvasRect, hadContent: hasContent)
+        // 큰 조각(모두 지우기 등)은 대부분 빈 자리라 눌러 담으면 아주 작아진다.
+        // 누른 결과는 원래 크기만큼 자리를 잡고 있으므로 딱 맞게 옮겨 담는다.
+        if let data = out.pixels?.data, data.count > 1 << 16, let small = try? (data as NSData).compressed(using: .lz4) {
+            out.pixels?.data = Data(bytes: small.bytes, count: small.length)
+            out.isCompressed = true
         }
-        hasContent = state.hadContent
+        return out
+    }
+
+    private func restore(_ old: Change) {
+        // 되돌릴 자리가 비트맵 밖이면(다시 실행) 먼저 넓히고, 다 되돌린 뒤 그때의 크기로 맞춘다.
+        let before = canvasRect
+        ensureCanvas(covering: old.canvasRect)
+        fitBitmap()
+        let current = change(in: old.pixels?.rect ?? .zero, canvasRect: before)
+        undoManager?.registerUndo(withTarget: self) { $0.restore(current) }
+        if var pixels = old.pixels {
+            if old.isCompressed, let data = try? (pixels.data as NSData).decompressed(using: .lz4) { pixels.data = data as Data }
+            put(pixels)
+        }
+        canvasRect = old.canvasRect
+        fitBitmap()
+        hasContent = old.hadContent
         needsDisplay = true
         onChange?()
     }
 
-    private func registerUndo(_ name: String) {
-        let before = snapshot()
+    /// `rect`(그림 좌표)를 고치기 직전에 부른다. `canvasRect` 는 이번에 넓히기 전의 그림 영역.
+    private func registerUndo(_ name: String, changing rect: CGRect, canvasRect: CGRect) {
+        let before = change(in: rect, canvasRect: canvasRect)
         undoManager?.registerUndo(withTarget: self) { $0.restore(before) }
         undoManager?.setActionName(name)
     }
@@ -243,7 +327,7 @@ final class CanvasView: NSView {
     /// 전부 지운다(실행 취소 가능).
     func clear() {
         guard let ctx = bitmap else { return }
-        registerUndo("모두 지우기")
+        registerUndo("모두 지우기", changing: bitmapRect, canvasRect: canvasRect)
         ctx.clear(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
         needsDisplay = true
         onChange?()
@@ -256,13 +340,12 @@ final class CanvasView: NSView {
         guard !viewPoints.isEmpty else { return }
         let pts = viewPoints.map { NSPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
         let width = strokeWidth
-        registerUndo(isErasing ? "지우기" : "그리기")
-        if !isErasing {
-            // 화면을 움직여 비트맵 밖에 그었으면 그 자리까지 늘린다.
-            let xs = pts.map(\.x), ys = pts.map(\.y)
-            let bounds = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-            ensureCanvas(covering: bounds.insetBy(dx: -width, dy: -width))
-        }
+        let touched = Self.bounds(of: pts).insetBy(dx: -width, dy: -width)
+        let before = canvasRect
+        // 화면을 움직여 그림 밖에 그었으면 그 자리까지 늘린다.
+        if !isErasing { ensureCanvas(covering: touched) }
+        fitBitmap()
+        registerUndo(isErasing ? "지우기" : "그리기", changing: touched, canvasRect: before)
         withCanvasCoordinates { ctx in
             ctx.setBlendMode(isErasing ? .clear : .normal)
             ctx.setStrokeColor(pen.color.cgColor)
@@ -276,38 +359,57 @@ final class CanvasView: NSView {
                 ctx.strokePath()
             }
         }
+        // 처음 그으면 안내 문구가 사라지므로 전체를, 아니면 선이 지나간 자리만 다시 그린다.
+        if hasContent || isErasing { setNeedsDisplay(touched.offsetBy(dx: -offset.x, dy: -offset.y)) } else { needsDisplay = true }
         if !isErasing { hasContent = true }
-        needsDisplay = true
         onChange?()
     }
 
-    /// 점 사이 가운데를 지나는 2차 곡선으로 부드럽게 잇는다.
-    private static func smoothPath(_ pts: [NSPoint]) -> CGPath {
+    private static func bounds(of pts: ArraySlice<NSPoint>) -> CGRect {
+        guard let first = pts.first else { return .null }
+        return pts.dropFirst().reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+    }
+
+    private static func bounds(of pts: [NSPoint]) -> CGRect { bounds(of: pts[...]) }
+
+    /// 점 사이 가운데를 지나는 2차 곡선으로 부드럽게 잇는다. `clip` 을 주면 그 안에 걸치는 토막만 잇는다(긴 선을 끄는 동안).
+    private static func smoothPath(_ pts: [NSPoint], clip: CGRect? = nil) -> CGPath {
         let path = CGMutablePath()
-        path.move(to: pts[0])
-        if pts.count == 2 {
-            path.addLine(to: pts[1])
-            return path
+        func middle(_ i: Int) -> CGPoint { CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2) }
+        var pen: CGPoint?
+        // 토막 i: 앞 가운데에서 점 i 를 끼고 뒤 가운데까지. 첫 토막과 끝 토막은 점에서 시작하고 끝난다.
+        for i in 1..<pts.count {
+            let isLast = i == pts.count - 1
+            let start = i == 1 ? pts[0] : middle(i - 1)
+            let end = isLast ? pts[i] : middle(i)
+            if let clip {
+                let p = pts[i]
+                guard min(start.x, p.x, end.x) <= clip.maxX, max(start.x, p.x, end.x) >= clip.minX,
+                      min(start.y, p.y, end.y) <= clip.maxY, max(start.y, p.y, end.y) >= clip.minY else { continue }
+            }
+            if pen != start { path.move(to: start) }
+            if isLast { path.addLine(to: end) } else { path.addQuadCurve(to: end, control: pts[i]) }
+            pen = end
         }
-        for i in 1..<pts.count - 1 {
-            let mid = CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2)
-            path.addQuadCurve(to: mid, control: pts[i])
-        }
-        path.addLine(to: pts[pts.count - 1])
         return path
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         points = [convert(event.locationInWindow, from: nil)]
-        needsDisplay = true
+        if hasContent { redrawStroke(from: 0) } else { needsDisplay = true }
     }
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if let last = points.last, hypot(p.x - last.x, p.y - last.y) < 0.8 { return }
         points.append(p)
-        needsDisplay = true
+        redrawStroke(from: points.count - 3)
+    }
+
+    /// 그리는 중인 선에서 이 점부터 끝까지의 자리만 다시 그린다.
+    private func redrawStroke(from index: Int) {
+        setNeedsDisplay(Self.bounds(of: points[max(0, index)...]).insetBy(dx: -strokeWidth, dy: -strokeWidth))
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -371,10 +473,12 @@ final class CanvasView: NSView {
         Theme.background.setFill()
         bounds.intersection(dirtyRect).fill()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if let image = bitmap?.makeImage() {
-            let rect = bitmapRect.offsetBy(dx: -offset.x, dy: -offset.y)
+        // 다시 그릴 자리만 복사해서 그린다. 가장자리가 비치지 않게 조금 넉넉히(밖은 AppKit 이 잘라 낸다).
+        let wanted = bounds.intersection(dirtyRect).insetBy(dx: -2, dy: -2).offsetBy(dx: offset.x, dy: offset.y)
+        if let part = pixels(in: wanted), let image = part.image {
+            let rect = part.rect.offsetBy(dx: -offset.x, dy: -offset.y)
             ctx.saveGState()
-            ctx.clip(to: bounds)
+            ctx.clip(to: bounds.intersection(dirtyRect))
             // 뒤집힌(위가 0) 보기라 이미지를 한 번 더 뒤집어 바로 세운다.
             ctx.translateBy(x: rect.minX, y: rect.maxY)
             ctx.scaleBy(x: 1, y: -1)
@@ -397,7 +501,7 @@ final class CanvasView: NSView {
             let p = points[0]
             ctx.fillEllipse(in: CGRect(x: p.x - width / 2, y: p.y - width / 2, width: width, height: width))
         } else {
-            ctx.addPath(Self.smoothPath(points))
+            ctx.addPath(Self.smoothPath(points, clip: dirtyRect.insetBy(dx: -width, dy: -width)))
             ctx.strokePath()
         }
     }

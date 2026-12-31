@@ -45,8 +45,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 창 안에서 글과 반씩 나눠 쓰는 그림판. 처음 열 때 만든다.
     private(set) var drawingPanel: DrawingPanelView?
     private(set) var isDrawingVisible = false
-    private var drawingDirty = false
-    private var drawingSaveWork: DispatchWorkItem?
+    private var drawingSaver: DrawingAutosaver?
     /// 마지막으로 읽거나 쓴 그림 파일의 수정 시각(다른 프로그램이 고쳤는지 볼 때).
     private var drawingModified: Date?
     private var drawingButton: NSButton!
@@ -110,7 +109,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         apply(note)
 
         observers.append(NotificationCenter.default.addObserver(forName: .preferencesChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.applyFontSize()
+            // 글자 크기 말고 다른 설정이 바뀌었으면 다시 칠할 것이 없다.
+            guard let self, self.styler.fontSize != CGFloat(Preferences.shared.fontSize) else { return }
+            self.applyFontSize()
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
                                                                 object: scrollView.contentView, queue: .main) { [weak self] _ in
@@ -159,6 +160,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.onOpenWikiLink = { [weak self] title in NoteCenter.shared.openNote(titled: title, from: self) }
 
         styler.textView = textView
+        styler.onEdit = { [weak textView] range, delta in textView?.textEdited(range, delta: delta) }
         storage.delegate = styler
 
         scrollView.hasVerticalScroller = true
@@ -264,21 +266,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var sidebarWidth: CGFloat { sidebarWidthConstraint.constant }
 
     private func symbolButton(_ symbol: String, label: String, action: Selector) -> NSButton {
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(config) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: action)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.imagePosition = .imageOnly
-        button.contentTintColor = Theme.buttonIdle
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 24),
-            button.heightAnchor.constraint(equalToConstant: 22),
-        ])
-        return button
+        .symbol(symbol, label: label, width: 24, target: self, action: action)
     }
 
     private func accessory(_ views: [NSView], attribute: NSLayoutConstraint.Attribute, width: CGFloat) -> NSTitlebarAccessoryViewController {
@@ -335,15 +323,22 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func apply(_ doc: NoteDocument) {
         textView.format = doc.format
         styler.format = doc.format
-        textView.string = doc.text
-        if let storage = textView.textStorage { styler.restyle(storage) }
-        textView.setSelectedRange(NSRange(location: (doc.text as NSString).length, length: 0))
-        textView.scrollToEndOfDocument(nil)
-        if doc.fileURL != nil { textView.scrollToBeginningOfDocument(nil); textView.setSelectedRange(NSRange(location: 0, length: 0)) }
-        ruler.invalidateLines()
+        replaceText(with: doc.text)
+        // 파일에서 연 노트는 맨 위부터 보여 준다. 끝으로 갔다 오면 글 전체의 줄 자리를 먼저 계산하느라 느리다.
+        let caret = NSRange(location: doc.fileURL == nil ? textView.liveText.length : 0, length: 0)
+        textView.setSelectedRange(caret)
+        textView.scrollRangeToVisible(caret)
         loadBookmarks()
         updateTitle()
         updateButtons()
+    }
+
+    /// 글 전체를 바꾼다. 글이 바뀌면 꾸밈은 `styler` 가 바로 입힌다.
+    private func replaceText(with text: String) {
+        textView.string = text
+        // 원래도 비어 있었으면 바뀐 글자가 없어 꾸미는 쪽이 불리지 않는다(포맷만 바뀐 경우).
+        if text.isEmpty, let storage = textView.textStorage { styler.restyle(storage) }
+        ruler.linesChanged()
     }
 
     // MARK: - 줄 북마크
@@ -352,7 +347,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var storedBookmarks: Set<Int> = []
 
     private func loadBookmarks() {
-        let lines = LineBookmarks.lineCount(of: textView.string)
+        let lines = textView.lineIndex.count
         let stored = note.fileURL.map { NoteLibrary(folder: $0.deletingLastPathComponent()).bookmarks(for: $0) } ?? []
         storedBookmarks = stored
         textView.bookmarks = stored.filter { $0 < lines }
@@ -418,9 +413,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         tint(pinButton, on: isFloating)
         tint(drawingButton, on: isDrawingVisible)
         tint(sidebarButton, on: isSidebarVisible, color: Theme.currentLineNumber)
-        let pinSymbol = isFloating ? "pin.fill" : "pin"
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        pinButton.image = NSImage(systemSymbolName: pinSymbol, accessibilityDescription: "항상 위에")?.withSymbolConfiguration(config)
+        pinButton.image = NSImage.symbol(isFloating ? "pin.fill" : "pin", size: 12, label: "항상 위에")
     }
 
     private func tint(_ button: NSButton, on: Bool, color: NSColor = Theme.accent) {
@@ -433,7 +426,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func applyFontSize() {
         let size = CGFloat(Preferences.shared.fontSize)
         styler.fontSize = size
-        textView.font = Theme.editorFont(size)
+        // 글이 있으면 아래에서 통째로 다시 칠하므로 글꼴을 두 번 입히지 않는다.
+        if textView.liveText.length == 0 { textView.font = Theme.editorFont(size) }
         textView.placeholderFont = Theme.editorFont(size)
         ruler.textFont = Theme.editorFont(size)
         if let storage = textView.textStorage { styler.restyle(storage) }
@@ -442,7 +436,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func textDidChange(_ notification: Notification) {
         note.text = textView.string
-        ruler.invalidateLines()
+        ruler.linesChanged()
         updateTitle()
         scheduleSave()
     }
@@ -453,7 +447,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             guard let self, !self.discarded else { return }
             NoteCenter.shared.save(self.note)
             self.updateTitle()
-            self.sidebar.highlightCurrent()
+            if self.isSidebarVisible { self.sidebar.highlightCurrent() }
         }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -551,7 +545,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         handle.onDrag = { [weak self] x in self?.dragDivider(toX: x) }
         handle.onDoubleClick = { [weak self] in self?.setDrawingRatio(0.5) }
         splitHandle = handle
-        panel.canvas.onChange = { [weak self] in self?.drawingChanged() }
+        drawingSaver = DrawingAutosaver(canvas: panel.canvas, canSave: { [weak self, weak canvas = panel.canvas] in
+            guard let self, let canvas, !self.discarded else { return false }
+            // 아무것도 안 그린 새 노트는 파일을 만들지 않는다.
+            return self.note.fileURL != nil || canvas.hasContent
+        }, store: { [weak self] in self?.storeDrawing($0) ?? false })
         drawingPanel = panel
         applyDrawingRatio(Preferences.shared.drawingRatio, panel: panel)
         return panel
@@ -579,8 +577,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         guard let panel = drawingPanel else { return }
         let area = editorContainer.frame.width + (isDrawingVisible ? panel.frame.width : 0)
         let clamped = area > 0 ? WindowGeometry.drawingRatio(drawingWidth: area * ratio, areaWidth: area) : ratio
-        applyDrawingRatio(clamped, panel: panel)
-        Preferences.shared.drawingRatio = clamped
+        if abs(clamped - drawingRatio) > 0.0001 { applyDrawingRatio(clamped, panel: panel) }
+        if Preferences.shared.drawingRatio != clamped { Preferences.shared.drawingRatio = clamped }
         window?.layoutIfNeeded()
         panel.canvas.ensureCanvas(covering: panel.canvas.bounds.size)
     }
@@ -601,26 +599,15 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             height: WindowGeometry.minimumSize.height)
     }
 
-    private func drawingChanged() {
-        drawingDirty = true
-        drawingSaveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.saveDrawingNow() }
-        drawingSaveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    /// 그림을 노트 옆 PNG 로 저장한다. 노트 파일이 아직 없으면 같이 만든다.
+    private func storeDrawing(_ data: Data) -> Bool {
+        guard let modified = NoteCenter.shared.saveAttachedDrawing(data, for: self) else { return false }
+        drawingModified = modified
+        updateTitle()
+        return true
     }
 
-    /// 그린 것이 있으면 노트 옆 PNG 로 저장한다. 노트 파일이 아직 없으면 같이 만든다.
-    func saveDrawingNow() {
-        drawingSaveWork?.cancel()
-        drawingSaveWork = nil
-        guard !discarded, drawingDirty, let canvas = drawingPanel?.canvas else { return }
-        // 아무것도 안 그린 새 노트는 파일을 만들지 않는다.
-        if note.fileURL == nil, !canvas.hasContent { return }
-        guard let data = canvas.pngData() else { return }
-        drawingModified = NoteCenter.shared.saveAttachedDrawing(data, for: self)
-        drawingDirty = false
-        updateTitle()
-    }
+    func saveDrawingNow() { drawingSaver?.saveNow() }
 
     /// 다른 편집기에서 파일을 고쳤으면(그리고 여기서 고친 게 없으면) 다시 읽는다.
     func checkExternalChange() {
@@ -636,11 +623,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         let selection = textView.selectedRange()
         note.replaceFromDisk(text, modificationDate: modified)
-        textView.string = text
-        if let storage = textView.textStorage { styler.restyle(storage) }
-        let length = (text as NSString).length
-        textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
-        ruler.invalidateLines()
+        replaceText(with: text)
+        textView.setSelectedRange(NSRange(location: min(selection.location, textView.liveText.length), length: 0))
         loadBookmarks()
         updateTitle()
         if isPreviewing { preview?.show(markdown: text, fontSize: CGFloat(Preferences.shared.fontSize)) }
@@ -657,7 +641,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 다른 프로그램이 붙은 그림을 바꿨으면(여기서 그린 게 없을 때) 다시 읽는다.
     private func checkExternalDrawingChange() {
-        guard isDrawingVisible, !drawingDirty, let panel = drawingPanel, let url = attachedDrawingURL else { return }
+        guard isDrawingVisible, drawingSaver?.isDirty != true, let panel = drawingPanel, let url = attachedDrawingURL else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
         guard modified != drawingModified, let data = try? Data(contentsOf: url) else { return }
         drawingModified = modified
@@ -673,8 +657,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func discardAndClose() {
         discarded = true
         saveWork?.cancel()
-        drawingSaveWork?.cancel()
-        drawingDirty = false
+        drawingSaver?.discard()
         note.fileURL = nil
         note.text = ""
         window?.close()
@@ -710,8 +693,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         applyFloating(host.isFloating)
     }
 
-    func refreshTabStrip() {
-        if let model = tabSet?.stripModel() {
+    /// `model` 은 같은 창의 탭들이 나눠 쓰는 탭 막대 내용.
+    func refreshTabStrip(_ model: NoteTabSet.StripModel? = nil) {
+        if let model = model ?? tabSet?.stripModel() {
             tabStrip.tabs = model.tabs
             tabStrip.groups = model.groups
             tabStrip.selected = model.selected

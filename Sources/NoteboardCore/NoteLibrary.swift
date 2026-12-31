@@ -28,18 +28,31 @@ public struct NoteLibrary: Sendable {
 
     /// 노트 파일 목록. 고정한 노트가 위, 그다음 최근 수정이 위.
     /// 글 노트와 이름이 같은 PNG 는 그 노트에 붙은 그림이라 따로 보이지 않는다.
-    public func list() -> [NoteSummary] {
-        let urls = ((try? fm.contentsOfDirectory(
-            at: folder,
-            includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles])) ?? []).filter(Self.isNoteFile)
-        let textStems = Set(urls.filter { NoteFormat(fileExtension: $0.pathExtension)?.isText == true }
-            .map { $0.deletingPathExtension().lastPathComponent.lowercased() })
-        return urls
-            .filter { NoteFormat(fileExtension: $0.pathExtension) != .drawing
-                || !textStems.contains($0.deletingPathExtension().lastPathComponent.lowercased()) }
-            .compactMap(summary(for:))
-            .sorted(by: Self.listOrder)
+    /// `cache` 를 주면 지난번과 달라진 노트만 다시 읽는다.
+    public func list(cache: SummaryCache? = nil) -> [NoteSummary] {
+        let urls = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        func stem(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent.lowercased() }
+        var texts: [URL] = [], drawings: [URL] = []
+        for url in urls {
+            switch NoteFormat(fileExtension: url.pathExtension) {
+            case .markdown, .plainText: texts.append(url)
+            case .drawing: drawings.append(url)
+            case nil: break
+            }
+        }
+        var notes = texts
+        var drawingStems = Set<String>()
+        // 그림이 하나도 없으면(보통) 이름을 맞춰 볼 필요가 없다.
+        if !drawings.isEmpty {
+            let textStems = Set(texts.map(stem))
+            drawingStems = Set(drawings.map(stem))
+            notes += drawings.filter { !textStems.contains(stem($0)) }
+        }
+        return (cache ?? SummaryCache()).summaries(for: notes, drawing: { url in
+            guard !drawingStems.isEmpty, NoteFormat(fileExtension: url.pathExtension)?.isText == true,
+                  drawingStems.contains(stem(url)) else { return nil }
+            return Self.attachedDrawingURL(for: url)
+        }, read: readSummary).sorted(by: Self.listOrder)
     }
 
     // MARK: - 노트에 붙은 그림
@@ -72,22 +85,25 @@ public struct NoteLibrary: Sendable {
         return a.modified > b.modified
     }
 
-    public func summary(for url: URL) -> NoteSummary? {
+    public func summary(for url: URL) -> NoteSummary? { readSummary(url)?.0 }
+
+    /// `complete` 는 본문까지 제대로 읽었는지.
+    private func readSummary(_ url: URL) -> (NoteSummary, complete: Bool)? {
         guard let format = NoteFormat(fileExtension: url.pathExtension) else { return nil }
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .isRegularFileKey])
         guard values?.isRegularFile ?? false else { return nil }
         let modified = values?.contentModificationDate ?? Date.distantPast
         let created = values?.creationDate ?? modified
         // 그림은 글로 읽지 않는다.
-        let body = format.isText ? ((try? read(url)) ?? "") : ""
+        let body = format.isText ? try? read(url) : ""
         let stem = url.deletingPathExtension().lastPathComponent
         let drawing = attachedDrawing(for: url)
         // 그림만 고쳐도 최근 노트로 올라오게, 둘 중 늦은 시각을 쓴다.
         let drawingModified = drawing.flatMap { modificationDate(of: $0) } ?? .distantPast
         var summary = NoteSummary(url: url.standardizedFileURL, title: NoteNaming.title(fromStem: stem), format: format,
-                                  created: created, modified: max(modified, drawingModified), body: body, pinned: isPinned(url))
+                                  created: created, modified: max(modified, drawingModified), body: body ?? "", pinned: isPinned(url))
         summary.drawingURL = drawing
-        return summary
+        return (summary, body != nil)
     }
 
     // MARK: - 고정(Finder 태그)
@@ -257,6 +273,8 @@ public struct NoteLibrary: Sendable {
         try target.ensureFolder()
         if target.folder == folder { return [:] }
         var mapping: [URL: URL] = [:]
+        // 옮길 곳에 있는 이름은 한 번만 읽고, 옮길 때마다 더한다(노트마다 폴더를 다시 읽으면 노트 수의 제곱으로 느려진다).
+        var taken = Set(target.existingNames().map { $0.lowercased() })
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
         // 글 노트를 먼저 옮기고(붙은 그림도 같은 이름으로), 남은 그림 노트를 옮긴다.
         let urls = names.sorted().map { folder.appendingPathComponent($0) }.filter(Self.isNoteFile)
@@ -265,23 +283,26 @@ public struct NoteLibrary: Sendable {
             let format = NoteFormat(fileExtension: url.pathExtension) ?? .markdown
             let drawing = attachedDrawing(for: url)
             let stem = url.deletingPathExtension().lastPathComponent
-            let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, existing: target.existingNames(),
+            let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, taken: taken,
                                                      alsoFree: Self.companionExtensions(format))
             let dest = target.folder.appendingPathComponent(destName)
             try fm.moveItem(at: url, to: dest)
+            taken.insert(destName.lowercased())
             mapping[url.standardizedFileURL] = dest.standardizedFileURL
             if let drawing {
                 let drawingDest = Self.attachedDrawingURL(for: dest)
                 try fm.moveItem(at: drawing, to: drawingDest)
+                taken.insert(drawingDest.lastPathComponent.lowercased())
                 mapping[drawing.standardizedFileURL] = drawingDest.standardizedFileURL
             }
         }
         for url in urls where NoteFormat(fileExtension: url.pathExtension) == .drawing && fm.fileExists(atPath: url.path) {
             let stem = url.deletingPathExtension().lastPathComponent
-            let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, existing: target.existingNames(),
+            let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, taken: taken,
                                                      alsoFree: Self.companionExtensions(.drawing))
             let dest = target.folder.appendingPathComponent(destName)
             try fm.moveItem(at: url, to: dest)
+            taken.insert(destName.lowercased())
             mapping[url.standardizedFileURL] = dest.standardizedFileURL
         }
         return mapping

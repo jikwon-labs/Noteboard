@@ -6,13 +6,7 @@ final class DrawingDocument {
     var fileURL: URL?
     var title: String
     let created: Date
-    var isDirty = false
     var knownModificationDate: Date?
-
-    init() {
-        title = ""
-        created = Date()
-    }
 
     init(url: URL, title: String, created: Date, modified: Date?) {
         fileURL = url
@@ -32,7 +26,7 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
     private var pinButton: NSButton!
     private(set) var isFloating = false
     private var discarded = false
-    private var saveWork: DispatchWorkItem?
+    private var saver: DrawingAutosaver!
 
     init(drawing: DrawingDocument) {
         self.drawing = drawing
@@ -60,7 +54,7 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
                 panel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             ])
         }
-        pinButton = DrawingPanelView.toolButton("pin", label: "항상 위에", target: self, action: #selector(toggleFloating(_:)))
+        pinButton = NSButton.symbol("pin", label: "항상 위에", width: 22, target: self, action: #selector(toggleFloating(_:)))
         let stack = NSStackView(views: [pinButton])
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
         stack.frame = NSRect(x: 0, y: 0, width: 32, height: 28)
@@ -70,7 +64,15 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(accessory)
         updateToolTips()
 
-        canvas.onChange = { [weak self] in self?.canvasChanged() }
+        saver = DrawingAutosaver(canvas: canvas, canSave: { [weak self] in
+            guard let self, !self.discarded else { return false }
+            // 아무것도 안 그린 새 그림은 파일을 만들지 않는다.
+            return self.drawing.fileURL != nil || self.canvas.hasContent
+        }, store: { [weak self] data in
+            guard let self, NoteCenter.shared.save(self.drawing, data: data) else { return false }
+            self.updateTitle()
+            return true
+        })
         if let url = drawing.fileURL, let data = try? Data(contentsOf: url) {
             window.layoutIfNeeded()
             canvas.load(png: data)
@@ -93,9 +95,7 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
     private func updatePin() {
         pinButton.contentTintColor = isFloating ? Theme.accent : Theme.buttonIdle
         pinButton.layer?.backgroundColor = isFloating ? Theme.accent.withAlphaComponent(0.13).cgColor : NSColor.clear.cgColor
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        pinButton.image = NSImage(systemSymbolName: isFloating ? "pin.fill" : "pin", accessibilityDescription: "항상 위에")?
-            .withSymbolConfiguration(config)
+        pinButton.image = NSImage.symbol(isFloating ? "pin.fill" : "pin", size: 12, label: "항상 위에")
     }
 
     @objc func toggleFloating(_ sender: Any?) {
@@ -115,28 +115,11 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - 저장
 
-    private func canvasChanged() {
-        drawing.isDirty = true
-        saveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.saveNow() }
-        saveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
-    }
-
-    func saveNow() {
-        saveWork?.cancel()
-        saveWork = nil
-        guard !discarded, drawing.isDirty else { return }
-        // 아무것도 안 그린 새 그림은 파일을 만들지 않는다.
-        if drawing.fileURL == nil, !canvas.hasContent { return }
-        guard let data = canvas.pngData() else { return }
-        NoteCenter.shared.save(drawing, data: data)
-        updateTitle()
-    }
+    func saveNow() { saver.saveNow() }
 
     /// 다른 프로그램이 PNG 를 바꿨으면(여기서 고친 게 없을 때) 다시 읽는다.
     func checkExternalChange() {
-        guard let url = drawing.fileURL, !drawing.isDirty, FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let url = drawing.fileURL, !saver.isDirty, FileManager.default.fileExists(atPath: url.path) else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
         guard modified != drawing.knownModificationDate, let data = try? Data(contentsOf: url) else { return }
         drawing.knownModificationDate = modified
@@ -149,7 +132,7 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
 
     func discardAndClose() {
         discarded = true
-        saveWork?.cancel()
+        saver.discard()
         drawing.fileURL = nil
         window?.close()
     }

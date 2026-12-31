@@ -163,11 +163,15 @@ final class NoteTabSet {
 
     /// 모든 탭의 탭 막대를 다시 그린다(숨은 탭도, 나중에 보일 때 맞도록).
     func refresh() {
-        for c in members.values { c.refreshTabStrip() }
+        // 내용은 탭마다 같으므로 한 번만 만든다.
+        let model = stripModel()
+        for c in members.values { c.refreshTabStrip(model) }
     }
 
     /// 탭 막대에 그릴 내용.
-    func stripModel() -> (tabs: [TabStripView.Tab], groups: [Int: TabStripView.Group], selected: Int) {
+    typealias StripModel = (tabs: [TabStripView.Tab], groups: [Int: TabStripView.Group], selected: Int)
+
+    func stripModel() -> StripModel {
         let tabs = controllers.map { c in
             TabStripView.Tab(title: c.note.displayTitle, group: strip.group(of: ObjectIdentifier(c)))
         }

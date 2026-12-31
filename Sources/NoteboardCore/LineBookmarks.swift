@@ -7,11 +7,17 @@ public enum LineBookmarks {
     public static func shifted(_ lines: Set<Int>, in oldText: String, replacing range: NSRange, with replacement: String) -> Set<Int> {
         guard !lines.isEmpty else { return lines }
         let ns = oldText as NSString
-        guard NSMaxRange(range) <= ns.length else { return lines }
-        let starts = lineStarts(ns)
+        return shifted(lines, in: ns, index: LineIndex(ns), replacing: range, with: replacement)
+    }
+
+    /// `index` 는 `oldText` 의 줄 자리. 편집기가 이미 들고 있는 것을 쓰면 글자를 칠 때마다 전체를 훑지 않는다.
+    public static func shifted(_ lines: Set<Int>, in ns: NSString, index: LineIndex, replacing range: NSRange,
+                               with replacement: String) -> Set<Int> {
+        guard !lines.isEmpty, NSMaxRange(range) <= ns.length else { return lines }
+        let starts = index.starts
         let end = NSMaxRange(range)
-        let removed = newlines(in: ns, range)
-        let added = newlines(in: replacement as NSString, NSRange(location: 0, length: (replacement as NSString).length))
+        let removed = TextLines.newlineCount(in: ns, range)
+        let added = TextLines.newlineCount(in: replacement as NSString, NSRange(location: 0, length: (replacement as NSString).length))
         let wholeLines = range.length > 0 && isLineStart(range.location, ns) && isLineStart(end, ns) && removed > 0
         var out = Set<Int>()
         for line in lines {
@@ -45,19 +51,8 @@ public enum LineBookmarks {
 
     /// 글의 줄 수(빈 글도 한 줄).
     public static func lineCount(of text: String) -> Int {
-        lineStarts(text as NSString).count
-    }
-
-    private static func lineStarts(_ ns: NSString) -> [Int] {
-        var starts = [0]
-        for i in 0..<ns.length where ns.character(at: i) == 10 { starts.append(i + 1) }
-        return starts
-    }
-
-    private static func newlines(in ns: NSString, _ range: NSRange) -> Int {
-        var count = 0
-        for i in range.location..<NSMaxRange(range) where ns.character(at: i) == 10 { count += 1 }
-        return count
+        let ns = text as NSString
+        return TextLines.newlineCount(in: ns, NSRange(location: 0, length: ns.length)) + 1
     }
 
     private static func isLineStart(_ index: Int, _ ns: NSString) -> Bool {

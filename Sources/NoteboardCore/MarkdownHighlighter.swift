@@ -62,21 +62,17 @@ public enum MarkdownHighlighter {
     /// 코드 블록을 열거나 닫는 줄(``` 또는 ~~~)의 시작 위치들.
     public static func fenceLineStarts(in text: String) -> [Int] {
         let ns = text as NSString
-        var out: [Int] = []
-        for mark in ["```", "~~~"] {
-            var from = 0
-            while from < ns.length {
-                let found = ns.range(of: mark, options: .literal, range: NSRange(location: from, length: ns.length - from))
-                if found.location == NSNotFound { break }
-                var start = 0, end = 0, contentsEnd = 0
-                ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: found.location, length: 0))
-                let line = ns.substring(with: NSRange(location: start, length: contentsEnd - start))
-                if fence.firstMatch(in: line, range: NSRange(location: 0, length: contentsEnd - start)) != nil { out.append(start) }
-                from = end
+        // `fence` 정규식(^\s{0,3}(```|~~~))과 같은 뜻이다. 글자를 칠 때마다 부르므로 줄을 떼어 내지 않고 기호 앞만 되짚어 본다.
+        return TextLines.fenceMarks(in: ns).compactMap { mark in
+            var start = mark
+            while start > 0 {
+                let before = ns.character(at: start - 1)
+                if TextLines.endsLine(before) { break }
+                guard mark - start < 3, TextLines.isSpace(before) else { return nil }
+                start -= 1
             }
+            return start
         }
-        // 한 줄에 두 기호가 다 있어도 한 번만 센다.
-        return Set(out).sorted()
     }
 
     private static func processLine(_ line: String, offset: Int, inFence: inout Bool, into out: inout [MarkdownToken]) {
@@ -84,7 +80,8 @@ public enum MarkdownHighlighter {
         let full = NSRange(location: 0, length: ns.length)
         func shifted(_ r: NSRange) -> NSRange { NSRange(location: r.location + offset, length: r.length) }
 
-        if fence.firstMatch(in: line, range: full) != nil {
+        let scan = LineScan(line)
+        if scan.mayBeFence, fence.firstMatch(in: line, range: full) != nil {
             out.append(MarkdownToken(.syntax, shifted(full)))
             inFence.toggle()
             return
@@ -93,7 +90,7 @@ public enum MarkdownHighlighter {
             if full.length > 0 { out.append(MarkdownToken(.codeBlock, shifted(full))) }
             return
         }
-        if let m = heading.firstMatch(in: line, range: full) {
+        if scan.mayBeHeading, let m = heading.firstMatch(in: line, range: full) {
             let level = m.range(at: 1).length
             let markerEnd = m.range(at: 2).location + m.range(at: 2).length
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: 0, length: markerEnd))))
@@ -104,11 +101,11 @@ public enum MarkdownHighlighter {
             }
             return
         }
-        if hr.firstMatch(in: line, range: full) != nil {
+        if scan.mayBeRule, hr.firstMatch(in: line, range: full) != nil {
             out.append(MarkdownToken(.syntax, shifted(full)))
             return
         }
-        if let m = quote.firstMatch(in: line, range: full) {
+        if scan.mayBeQuote, let m = quote.firstMatch(in: line, range: full) {
             out.append(MarkdownToken(.syntax, shifted(m.range(at: 1))))
             let content = m.range(at: 2)
             if content.length > 0 {
@@ -117,7 +114,7 @@ public enum MarkdownHighlighter {
             }
             return
         }
-        if let m = bullet.firstMatch(in: line, range: full) {
+        if scan.mayBeBullet, let m = bullet.firstMatch(in: line, range: full) {
             out.append(MarkdownToken(.listMarker, shifted(m.range(at: 2))))
             let box = m.range(at: 4)
             let content = m.range(at: 5)
@@ -130,7 +127,8 @@ public enum MarkdownHighlighter {
             if content.length > 0 { inline(ns.substring(with: content), offset: offset + content.location, into: &out) }
             return
         }
-        if let m = ordered.firstMatch(in: line, range: full) ?? lettered.firstMatch(in: line, range: full) {
+        if let m = (scan.mayBeOrdered ? ordered.firstMatch(in: line, range: full) : nil)
+            ?? (scan.mayBeLettered ? lettered.firstMatch(in: line, range: full) : nil) {
             out.append(MarkdownToken(.listMarker, shifted(m.range(at: 2))))
             let content = m.range(at: 4)
             if content.length > 0 { inline(ns.substring(with: content), offset: offset + content.location, into: &out) }
@@ -143,32 +141,33 @@ public enum MarkdownHighlighter {
         let ns = text as NSString
         let full = NSRange(location: 0, length: ns.length)
         if full.length == 0 { return }
+        let scan = LineScan(text)
         func shifted(_ r: NSRange) -> NSRange { NSRange(location: r.location + offset, length: r.length) }
         var protected: [NSRange] = []
         func isFree(_ r: NSRange) -> Bool { !protected.contains { NSIntersectionRange($0, r).length > 0 } }
 
-        for m in code.matches(in: text, range: full) {
+        if scan.hasBacktick { for m in code.matches(in: text, range: full) {
             let whole = m.range
             let ticks = m.range(at: 1).length
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location, length: ticks))))
             out.append(MarkdownToken(.inlineCode, shifted(m.range(at: 2))))
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location + whole.length - ticks, length: ticks))))
             protected.append(whole)
-        }
-        for m in WikiLink.regex.matches(in: text, range: full) where isFree(m.range) {
+        } }
+        if scan.hasBracket { for m in WikiLink.regex.matches(in: text, range: full) where isFree(m.range) {
             let title = m.range(at: 1)
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: m.range.location, length: 2))))
             out.append(MarkdownToken(.wikiLink, shifted(title)))
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: NSMaxRange(title), length: 2))))
             protected.append(m.range)
-        }
-        for m in link.matches(in: text, range: full) where isFree(m.range) {
+        } }
+        if scan.hasBracket { for m in link.matches(in: text, range: full) where isFree(m.range) {
             let textRange = m.range(at: 1)
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: m.range.location, length: 1))))
             out.append(MarkdownToken(.link, shifted(textRange)))
             let tailStart = textRange.location + textRange.length
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: tailStart, length: m.range.location + m.range.length - tailStart))))
-        }
+        } }
         func wrapped(_ regex: NSRegularExpression, markerLength: Int, style: MarkdownStyle) {
             for m in regex.matches(in: text, range: full) where isFree(m.range) {
                 let whole = m.range
@@ -177,13 +176,13 @@ public enum MarkdownHighlighter {
                 out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location + whole.length - markerLength, length: markerLength))))
             }
         }
-        wrapped(bold, markerLength: 2, style: .bold)
-        wrapped(italicStar, markerLength: 1, style: .italic)
-        wrapped(italicUnderscore, markerLength: 1, style: .italic)
-        wrapped(strike, markerLength: 2, style: .strikethrough)
-        for r in NoteTags.ranges(inLine: text) where isFree(r) {
+        if scan.hasStar || scan.hasUnderscore { wrapped(bold, markerLength: 2, style: .bold) }
+        if scan.hasStar { wrapped(italicStar, markerLength: 1, style: .italic) }
+        if scan.hasUnderscore { wrapped(italicUnderscore, markerLength: 1, style: .italic) }
+        if scan.hasTilde { wrapped(strike, markerLength: 2, style: .strikethrough) }
+        if scan.hasHash { for r in NoteTags.ranges(inLine: text) where isFree(r) {
             out.append(MarkdownToken(.tag, shifted(r)))
-        }
+        } }
     }
 
     static let fence = try! NSRegularExpression(pattern: #"^\s{0,3}(```|~~~)"#)

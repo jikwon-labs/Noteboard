@@ -27,14 +27,12 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, S
         let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         self.controller = controller
         isAvailable = true
-        refreshToken { [weak self] in
-            guard let self else { return }
+        refreshToken {
             controller.startUpdater()
             if ProcessInfo.processInfo.environment["NOTEBOARD_UPDATE_PROBE"] != nil {
                 NSLog("noteboard: 업데이트 확인 시험 시작")
                 controller.updater.checkForUpdatesInBackground()
             }
-            _ = self
         }
     }
 

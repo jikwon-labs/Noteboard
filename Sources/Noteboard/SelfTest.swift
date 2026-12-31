@@ -634,6 +634,11 @@ enum SelfTest {
         let textHalf = sketch.editorTextView.enclosingScrollView?.frame.width ?? 0
         check(abs(half - textHalf) < 2 && half > 150, "창 안을 글과 그림판이 반씩 나눈다 (글 \(textHalf) / 그림 \(half))")
         // 경계선 끌기: 실제 마우스 끌기와 같은 경로로 보낸다.
+        // 창 기본 폭은 화면의 1/4 이라, 작은 화면에서는 글 최소 폭에 막혀 70% 까지 못 끈다. 넉넉한 폭에서 본다.
+        if let window = sketch.window, window.frame.width < 520 {
+            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 520, height: window.frame.height)), display: false)
+            window.layoutIfNeeded()
+        }
         if let handle = findHandle(in: sketch.window?.contentView), let window = sketch.window, let root = window.contentView {
             let area = root.bounds.maxX - (sketch.editorTextView.enclosingScrollView?.superview?.frame.minX ?? 0)
             let targetX = root.bounds.maxX - area * 0.7
@@ -689,6 +694,7 @@ enum SelfTest {
             panel?.setWidth(4)
             check(!canvas.isErasing && canvas.pen.width == 4, "굵기를 고르면 지우개가 꺼지고 그 굵기가 된다")
         }
+        if let canvas { checkCanvasUndo(canvas, check: check) }
         let pngData = canvas?.pngData()
         let pngSize = sketch.attachedDrawingURL.flatMap { NSImage(contentsOf: $0)?.size } ?? .zero
         check(pngSize.width >= half - 2 && pngSize.height > 50, "PNG 크기가 그림판 크기만 하다: \(pngSize)")
@@ -1045,6 +1051,41 @@ enum SelfTest {
         tv.selectAll(nil)
         tv.insertText("", replacementRange: tv.selectedRange())
         c.window?.close()
+    }
+
+    /// 실행 취소는 바뀐 네모만 들고 있다가 되돌린다. 되돌린 그림과 다시 실행한 그림이 그때 그림과 픽셀까지 같아야 한다.
+    private static func checkCanvasUndo(_ canvas: CanvasView, check: (Bool, String) -> Void) {
+        func pixels() -> Data? {
+            canvas.pngData().flatMap { NSBitmapImageRep(data: $0) }.flatMap { rep in
+                rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerRow * rep.pixelsHigh) }
+            }
+        }
+        guard let undo = canvas.undoManager else { check(false, "그림판에 실행 취소가 있다"); return }
+        // 이벤트 하나로 묶이지 않게 동작마다 따로 묶는다.
+        undo.groupsByEvent = false
+        while undo.groupingLevel > 0 { undo.endUndoGrouping() }
+        defer { undo.groupsByEvent = true }
+        let steps: [() -> Void] = [
+            { canvas.commitStroke([NSPoint(x: 30, y: 60), NSPoint(x: 90, y: 90), NSPoint(x: 150, y: 20)]) },
+            { canvas.commitStroke([NSPoint(x: 80, y: 40)]) },
+            { canvas.isErasing = true; canvas.commitStroke([NSPoint(x: 20, y: 40), NSPoint(x: 140, y: 60)]); canvas.isErasing = false },
+            { canvas.pan(by: CGSize(width: -900, height: 200)); canvas.commitStroke([NSPoint(x: 50, y: 50), NSPoint(x: 70, y: 90)]); canvas.resetPan() },
+            { canvas.clear() },
+            { canvas.commitStroke([NSPoint(x: 10, y: 10), NSPoint(x: 60, y: 10)]) },
+        ]
+        var states = [pixels()]
+        for step in steps {
+            undo.beginUndoGrouping(); step(); undo.endUndoGrouping()
+            states.append(pixels())
+        }
+        check(zip(states, states.dropFirst()).allSatisfy { $0 != $1 }, "그리고 지울 때마다 그림이 바뀐다")
+        var same = true
+        for n in (0..<steps.count).reversed() { undo.undo(); same = same && pixels() == states[n] }
+        check(same, "실행 취소하면 그 전 그림과 픽셀까지 같다")
+        same = true
+        for n in 1...steps.count { undo.redo(); same = same && pixels() == states[n] }
+        check(same, "다시 실행하면 그 뒤 그림과 픽셀까지 같다")
+        for _ in steps { undo.undo() }
     }
 
     private static func findHandle(in view: NSView?) -> SplitHandleView? {

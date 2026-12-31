@@ -7,23 +7,24 @@ public enum OrderedList {
     /// `location` 이 있는 줄을 포함한, 빈 줄이나 목록이 아닌 줄로 끊기지 않는 목록 덩어리를 다시 번호 매긴다.
     /// 번호 숫자 부분만 바꾸는 편집들(앞에서부터 순서대로)을 돌려준다. 바꿀 게 없으면 빈 배열.
     public static func renumber(_ text: String, around location: Int) -> [TextEdit] {
-        let ns = text as NSString
-        guard location <= ns.length else { return [] }
-        let lines = lineRanges(ns)
-        guard let caretLine = lines.lastIndex(where: { $0.location <= location }),
-              item(ns.substring(with: lines[caretLine])) != nil else { return [] }
+        renumber(text as NSString, around: location)
+    }
 
-        var first = caretLine
-        while first > 0, item(ns.substring(with: lines[first - 1])) != nil { first -= 1 }
-        var last = caretLine
-        while last + 1 < lines.count, item(ns.substring(with: lines[last + 1])) != nil { last += 1 }
+    public static func renumber(_ ns: NSString, around location: Int) -> [TextEdit] {
+        guard location <= ns.length else { return [] }
+        // 커서가 있는 줄에서 위아래로 목록이 끊길 때까지만 본다. 글 전체를 줄로 나누면 긴 노트에서 글자마다 느려진다.
+        guard let caretLine = line(in: ns, at: location) else { return [] }
+        var lines = [caretLine]
+        while lines[lines.count - 1].start > 0, let above = line(in: ns, at: lines[lines.count - 1].start - 1) { lines.append(above) }
+        lines.reverse()
+        while let end = lines.last?.end, end < ns.length || lines.last?.endsWithBreak == true,
+              let below = line(in: ns, at: end), below.start == end { lines.append(below) }
 
         // 단계마다 (들여쓰기, 다음 번호, 번호 항목이 있었는지). 다음 번호가 nil 이면 글머리표 뒤라 새로 센다.
         var stack: [(indent: Int, next: Int?, ordered: Bool)] = []
         var edits: [TextEdit] = []
-        for index in first...last {
-            let range = lines[index]
-            guard let it = item(ns.substring(with: range)) else { continue }
+        for line in lines {
+            let it = line.item
             while let top = stack.last, top.indent > it.indent { stack.removeLast() }
             let sameLevel = stack.last?.indent == it.indent
             // 바깥에 번호 단계가 몇 겹 있는지. 0겹은 1., 1겹은 a., 2겹은 i. 로 쓰고 되풀이한다.
@@ -46,7 +47,7 @@ public enum OrderedList {
             stack[stack.count - 1].next = wanted + 1
             stack[stack.count - 1].ordered = true
             let label = [String(wanted), letters(for: wanted), roman(for: wanted)][depth % 3]
-            let marker = NSRange(location: range.location + it.numberRange.location, length: it.numberRange.length)
+            let marker = NSRange(location: line.start + it.numberRange.location, length: it.numberRange.length)
             if ns.substring(with: marker) != label {
                 edits.append(TextEdit(range: marker, replacement: label))
             }
@@ -122,35 +123,34 @@ public enum OrderedList {
     private static func item(_ line: String) -> Item? {
         let ns = line as NSString
         let full = NSRange(location: 0, length: ns.length)
-        if let m = ordered.firstMatch(in: line, range: full) {
+        let scan = LineScan(line)
+        if scan.mayBeOrdered, let m = ordered.firstMatch(in: line, range: full) {
             return Item(indent: m.range(at: 1).length, number: Int(ns.substring(with: m.range(at: 2))),
                         numberRange: m.range(at: 2))
         }
-        if let m = lettered.firstMatch(in: line, range: full) {
+        if scan.mayBeLettered, let m = lettered.firstMatch(in: line, range: full) {
             return Item(indent: m.range(at: 1).length, number: 1, numberRange: m.range(at: 2), isLetter: true)
         }
-        if let m = bullet.firstMatch(in: line, range: full) {
+        if scan.mayBeBullet, let m = bullet.firstMatch(in: line, range: full) {
             return Item(indent: m.range(at: 1).length, number: nil, numberRange: NSRange(location: NSNotFound, length: 0))
         }
         return nil
     }
 
-    /// 줄마다 줄바꿈을 뺀 범위.
-    private static func lineRanges(_ ns: NSString) -> [NSRange] {
-        var ranges: [NSRange] = []
-        var start = 0
-        repeat {
-            var end = 0, contentsEnd = 0
-            ns.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-            ranges.append(NSRange(location: start, length: contentsEnd - start))
-            if end == start { break }
-            start = end
-        } while start < ns.length
-        // 마지막 글자가 줄바꿈이면 그 뒤의 빈 줄도 하나 있다.
-        if ns.length > 0, let last = ranges.last, NSMaxRange(last) < ns.length {
-            ranges.append(NSRange(location: ns.length, length: 0))
-        }
-        return ranges
+    private struct Line {
+        var start: Int
+        /// 줄바꿈까지 포함한 끝.
+        var end: Int
+        var endsWithBreak: Bool
+        var item: Item
+    }
+
+    /// `location` 이 있는 줄. 목록 항목이 아니면 nil.
+    private static func line(in ns: NSString, at location: Int) -> Line? {
+        var start = 0, end = 0, contentsEnd = 0
+        ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+        guard let item = item(ns.substring(with: NSRange(location: start, length: contentsEnd - start))) else { return nil }
+        return Line(start: start, end: end, endsWithBreak: end > contentsEnd, item: item)
     }
 
     private static let bullet = try! NSRegularExpression(pattern: #"^([ \t]*)[-*+]\s+"#)

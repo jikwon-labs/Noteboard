@@ -23,6 +23,8 @@ final class QuickOpenPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate, N
     private let emptyLabel = NSTextField(labelWithString: "")
     private var mode: Mode = .open
     private var items: [NoteSummary] = []
+    /// 지금 목록을 만든 검색어. 글자 하나에 신호가 두 번 와도 한 번만 거른다.
+    private var shownQuery: String?
     private var observer: NSObjectProtocol?
 
     private override init() {
@@ -146,8 +148,9 @@ final class QuickOpenPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate, N
     private func reload() {
         var notes = NoteCenter.shared.summaries
         if case .pickTarget(let exclude, _) = mode {
-            notes = notes.filter { $0.format.isText && $0.url.standardizedFileURL != exclude }
+            notes = notes.filter { $0.format.isText && $0.id != exclude?.path }
         }
+        shownQuery = searchField.stringValue
         items = NoteSearch.filter(notes, query: searchField.stringValue, now: Date())
         tableView.reloadData()
         if !items.isEmpty { tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
@@ -162,9 +165,11 @@ final class QuickOpenPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate, N
         emptyLabel.isHidden = !items.isEmpty
     }
 
-    @objc private func searchChanged(_ sender: Any?) { reload() }
+    @objc private func searchChanged(_ sender: Any?) {
+        if searchField.stringValue != shownQuery { reload() }
+    }
 
-    func controlTextDidChange(_ obj: Notification) { reload() }
+    func controlTextDidChange(_ obj: Notification) { searchChanged(nil) }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

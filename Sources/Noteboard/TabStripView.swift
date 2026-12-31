@@ -84,6 +84,7 @@ final class TabStripView: NSControl, NSViewToolTipOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func changed() {
+        cachedLayout = nil
         needsDisplay = true
         needsLayout = true
     }
@@ -106,7 +107,22 @@ final class TabStripView: NSControl, NSViewToolTipOwner {
         var groupSpans: [Int: NSRect] = [:]
     }
 
+    /// 마우스가 움직일 때마다 글자 폭을 다시 재지 않게, 탭이나 막대 크기가 바뀔 때까지 둔다.
+    private var cachedLayout: Layout?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        cachedLayout = nil
+    }
+
     func layoutRects() -> Layout {
+        if let cachedLayout { return cachedLayout }
+        let layout = makeLayout()
+        cachedLayout = layout
+        return layout
+    }
+
+    private func makeLayout() -> Layout {
         var layout = Layout()
         guard !tabs.isEmpty else { return layout }
         let y = (bounds.height - tabHeight) / 2
@@ -371,8 +387,7 @@ final class TabStripView: NSControl, NSViewToolTipOwner {
     }
 
     private func drawSymbol(_ name: String, size: CGFloat, color: NSColor, in rect: NSRect) {
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .medium).applying(.init(paletteColors: [color]))
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
+        guard let image = NSImage.symbol(name, size: size, weight: .medium, color: color) else { return }
         let s = image.size
         image.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height))
     }
@@ -407,8 +422,12 @@ final class TabStripView: NSControl, NSViewToolTipOwner {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { hoveringStrip = true; updateHover(event) }
-    override func mouseMoved(with event: NSEvent) { hoveringStrip = true; updateHover(event) }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        // 탭이 하나일 때 + 는 마우스가 올라와 있는 동안만 보인다.
+        if !hoveringStrip { hoveringStrip = true; needsDisplay = true }
+        updateHover(event)
+    }
     override func mouseExited(with event: NSEvent) {
         hoveringStrip = false
         hover = .none
@@ -418,7 +437,7 @@ final class TabStripView: NSControl, NSViewToolTipOwner {
     private func updateHover(_ event: NSEvent) {
         let h = hit(at: convert(event.locationInWindow, from: nil))
         let newHover: Hit = tabs.count == 1 && h == .tab(0) ? .none : h
-        if newHover != hover || tabs.count == 1 { hover = newHover; needsDisplay = true }
+        if newHover != hover { hover = newHover; needsDisplay = true }
     }
 
     override func mouseDown(with event: NSEvent) {

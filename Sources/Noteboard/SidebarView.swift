@@ -13,6 +13,8 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "")
     private var items: [NoteSummary] = []
+    /// 지금 목록을 만든 검색어. 글자 하나에 신호가 두 번 와도(입력, 검색 동작) 한 번만 거른다.
+    private var shownQuery: String?
     private var pendingOpen: DispatchWorkItem?
     private var renaming: (row: Int, url: URL)?
     private var reloadDeferred = false
@@ -38,9 +40,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         searchField.setAccessibilityLabel("노트 검색")
 
         // 태그 고르기: 누르면 쓰인 태그 목록이 뜨고, 고르면 검색창에 `#태그` 를 넣는다.
-        let tagImage = NSImage(systemSymbolName: "number", accessibilityDescription: "태그")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-        tagButton.image = tagImage
+        tagButton.image = NSImage.symbol("number", size: 11, weight: .medium, label: "태그")
         tagButton.imagePosition = .imageOnly
         tagButton.isBordered = false
         tagButton.bezelStyle = .regularSquare
@@ -140,6 +140,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             return
         }
         guard !isHidden else { return }
+        shownQuery = searchField.stringValue
         items = NoteSearch.filter(NoteCenter.shared.summaries, query: searchField.stringValue, now: Date())
         tableView.reloadData()
         highlightCurrent()
@@ -159,7 +160,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     @objc private func searchChanged(_ sender: Any?) {
-        reload()
+        if searchField.stringValue != shownQuery { reload() }
     }
 
     @objc private func showTagMenu(_ sender: NSButton) {
@@ -301,7 +302,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        if (obj.object as? NSSearchField) === searchField { reload() }
+        if (obj.object as? NSSearchField) === searchField { searchChanged(nil) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -463,14 +464,14 @@ final class NoteRowCell: NSTableCellView {
         titleField.stringValue = summary.displayTitle
         titleField.font = .systemFont(ofSize: 12.5, weight: isTitled ? .semibold : .regular)
         titleField.textColor = isTitled ? Theme.strongText : Theme.text
-        subtitleField.stringValue = summary.subtitle(now: now)
+        let subtitle = summary.subtitle(now: now)
+        subtitleField.stringValue = subtitle
         let symbol = summary.pinned ? "pin.fill" : (summary.format == .drawing ? "scribble" : nil)
-        badge.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-            .withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
+        badge.image = symbol.flatMap { NSImage.symbol($0, size: 9.5) }
         badge.contentTintColor = summary.pinned ? Theme.accent : Theme.secondaryText
         badge.isHidden = symbol == nil
         let pinned = summary.pinned ? "고정됨, " : ""
-        setAccessibilityLabel("\(pinned)\(summary.displayTitle), \(summary.subtitle(now: now))")
+        setAccessibilityLabel("\(pinned)\(summary.displayTitle), \(subtitle)")
     }
 
     func beginEditing(title: String) {

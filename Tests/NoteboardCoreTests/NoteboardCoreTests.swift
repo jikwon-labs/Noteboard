@@ -1024,3 +1024,93 @@ final class RestyleTrackerTests: XCTestCase {
         }
     }
 }
+
+/// 글을 고칠 때마다 줄 자리를 처음부터 세지 않고 고친 곳만 바꾼다. 결과는 처음부터 센 것과 같아야 한다.
+final class LineIndexTests: XCTestCase {
+    func testRandomEditsMatchFullScan() {
+        var random = SystemRandomNumberGenerator()
+        let pieces = ["가", "a", "\n", "\n\n", "줄\n", "\r\n", "😀", ""]
+        for _ in 0..<200 {
+            let text = NSMutableString(string: (0..<30).map { _ in pieces.randomElement(using: &random)! }.joined())
+            var index = LineIndex(text)
+            for _ in 0..<20 {
+                let at = Int.random(in: 0...text.length, using: &random)
+                let length = Int.random(in: 0...min(6, text.length - at), using: &random)
+                let new = pieces.randomElement(using: &random)! + pieces.randomElement(using: &random)!
+                text.replaceCharacters(in: NSRange(location: at, length: length), with: new)
+                let added = (new as NSString).length
+                index.update(edited: NSRange(location: at, length: added), delta: added - length, in: text)
+                XCTAssertEqual(index, LineIndex(text))
+            }
+            for at in 0...text.length {
+                let line = index.line(at: at)
+                XCTAssertTrue(index.starts[line] <= at && (line + 1 == index.count || index.starts[line + 1] > at))
+            }
+        }
+    }
+
+    func testLongTextCrossesBufferEdge() {
+        let text = String(repeating: "가나다라마바사\n", count: 3000) + "끝"
+        XCTAssertEqual(LineIndex(text as NSString).count, 3001)
+        let fence = String(repeating: "a", count: 2046) + "\n```\n코드\n"
+        XCTAssertEqual(MarkdownHighlighter.fenceLineStarts(in: fence), [2047])
+    }
+}
+
+/// 노트 목록은 달라진 파일만 다시 읽는다.
+final class SummaryCacheTests: XCTestCase {
+    private var folder: URL!
+    private var library: NoteLibrary!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("noteboard-cache-\(UUID().uuidString)")
+        library = NoteLibrary(folder: folder)
+        try library.ensureFolder()
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    /// 방금 고친 파일은 확실하지 않아 다시 읽으므로, 오래전에 쓴 것처럼 기다린다.
+    private func settle() { Thread.sleep(forTimeInterval: 2.1) }
+
+    func testReadsOnlyChangedNotes() throws {
+        for i in 0..<20 { try library.create(text: "노트 \(i) #태그\(i)", title: "n\(i)", format: .markdown) }
+        settle()
+        let cache = SummaryCache()
+        XCTAssertEqual(library.list(cache: cache).count, 20)
+        XCTAssertEqual(cache.lastReadCount, 20)
+        XCTAssertEqual(library.list(cache: cache), library.list())
+        XCTAssertEqual(cache.lastReadCount, 0)
+
+        // 내용, 고정(수정 시각은 그대로), 붙은 그림, 이름, 삭제가 모두 바로 보여야 한다.
+        func url(_ i: Int, _ ext: String = "md") -> URL { folder.appendingPathComponent("n\(i).\(ext)") }
+        try library.write("바뀐 글 #새태그", to: url(1))
+        try library.setPinned(true, for: url(2))
+        try library.writeAttachedDrawing(Data([1]), for: url(3))
+        try FileManager.default.removeItem(at: url(4))
+        _ = try library.rename(url(5), title: "새 이름", format: .plainText)
+        let list = library.list(cache: cache)
+        XCTAssertEqual(list, library.list())
+        XCTAssertEqual(cache.lastReadCount, 4)
+        XCTAssertEqual(list.first?.title, "n2")
+        XCTAssertEqual(list.first { $0.title == "n1" }?.tags, ["새태그"])
+        XCTAssertTrue(list.first { $0.title == "n3" }!.hasDrawing)
+        settle()
+        XCTAssertEqual(library.list(cache: cache), list)
+        // 그림만 지워도 그 노트를 다시 읽는다.
+        try FileManager.default.removeItem(at: url(3, "png"))
+        XCTAssertFalse(library.list(cache: cache).first { $0.title == "n3" }!.hasDrawing)
+    }
+}
+
+/// 검색은 글을 미리 접어 두고 바이트로 찾는다. 대소문자·악센트·풀어 쓴 한글은 전처럼 가리지 않는다.
+final class SearchFoldingTests: XCTestCase {
+    func testFoldedSearch() {
+        let now = Date(timeIntervalSince1970: 1_798_800_000)
+        let note = NoteSummary(url: URL(fileURLWithPath: "/tmp/a.md"), title: "Résumé", format: .markdown, created: now, modified: now,
+                               body: "Apple 각도 \u{1100}\u{1161}\u{1102}\u{1161} straße")
+        func found(_ q: String) -> Bool { !NoteSearch.filter([note], query: q, now: now).isEmpty }
+        for q in ["resume", "RÉSUMÉ", "apple", "가나", "각도", "오늘", "apple 오늘"] { XCTAssertTrue(found(q), q) }
+        for q in ["가도", "없음", "apple 없음", "어제"] { XCTAssertFalse(found(q), q) }
+    }
+}

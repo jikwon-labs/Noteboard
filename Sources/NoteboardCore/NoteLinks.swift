@@ -21,16 +21,18 @@ public enum NoteTags {
 
     /// 본문의 태그(`#` 뺀 이름). 처음 나온 순서대로, 대소문자만 다른 것은 하나로.
     public static func tags(in text: String) -> [String] {
+        guard text.utf8.contains(35) else { return [] } // '#' 이 없으면 태그도 없다.
         var seen = Set<String>()
         var out: [String] = []
         var inFence = false
         for raw in text.components(separatedBy: .newlines) {
-            if MarkdownHighlighter.fence.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) != nil {
+            let scan = LineScan(raw)
+            if scan.mayBeFence, MarkdownHighlighter.fence.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) != nil {
                 inFence.toggle()
                 continue
             }
-            if inFence { continue }
-            let line = stripInlineCode(raw) as NSString
+            if inFence || !scan.hasHash { continue }
+            let line = (scan.hasBacktick ? stripInlineCode(raw) : raw) as NSString
             for r in ranges(inLine: line as String) {
                 let name = line.substring(with: NSRange(location: r.location + 1, length: r.length - 1))
                 if seen.insert(name.lowercased()).inserted { out.append(name) }
@@ -96,7 +98,10 @@ public enum WikiLink {
 
     /// 커서 바로 앞이 아직 닫히지 않은 `[[제목` 이면 `[[` 뒤부터 커서까지의 범위. 자동완성에 쓴다.
     public static func completionRange(in text: String, caret: Int) -> NSRange? {
-        let ns = text as NSString
+        completionRange(in: text as NSString, caret: caret)
+    }
+
+    public static func completionRange(in ns: NSString, caret: Int) -> NSRange? {
         guard caret >= 2, caret <= ns.length else { return nil }
         let lineStart = ns.lineRange(for: NSRange(location: caret, length: 0)).location
         let before = ns.substring(with: NSRange(location: lineStart, length: caret - lineStart)) as NSString
@@ -119,10 +124,17 @@ public enum WikiLink {
     /// 자동완성 후보: 입력한 글자로 시작하는 제목 먼저, 그다음 글자가 들어 있는 제목. 제목 없는 노트는 뺀다.
     public static func completions(for partial: String, in notes: [NoteSummary], limit: Int = 20) -> [String] {
         let p = partial.lowercased()
-        let titles = notes.map(\.title).filter { !$0.isEmpty }
-        if p.isEmpty { return Array(titles.prefix(limit)) }
-        let prefixed = titles.filter { $0.lowercased().hasPrefix(p) }
-        let contained = titles.filter { !$0.lowercased().hasPrefix(p) && $0.lowercased().contains(p) }
+        var prefixed: [String] = []
+        var contained: [String] = []
+        for title in notes.lazy.map(\.title) where !title.isEmpty {
+            if prefixed.count == limit { break }
+            let lower = p.isEmpty ? "" : title.lowercased()
+            if lower.hasPrefix(p) {
+                prefixed.append(title)
+            } else if contained.count < limit, lower.contains(p) {
+                contained.append(title)
+            }
+        }
         return Array((prefixed + contained).prefix(limit))
     }
 

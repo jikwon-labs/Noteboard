@@ -31,9 +31,10 @@ final class ShortcutGuidePanel: NSObject {
         panel.hidesOnDeactivate = true
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window = panel
-        rebuild()
+        // 내용은 띄울 때 만든다. 떠 있는 동안 단축키가 바뀌면 다시 만든다.
         observer = NotificationCenter.default.addObserver(forName: .shortcutsChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.rebuild()
+            guard let self, self.window.isVisible else { return }
+            self.rebuild()
         }
     }
 
