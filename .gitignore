@@ -8,3 +8,6 @@ REPORT*.md
 .DS_Store
 .claude/worktree/
 .claude/settings.local.json
+# 배포용 비밀 키(다른 맥으로 옮길 때 내보낸 파일)
+*.p12
+*.key
