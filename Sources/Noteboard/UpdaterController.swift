@@ -5,13 +5,10 @@ import Sparkle
 /// Sparkle 자동 업데이트. 새 버전이 있으면 메뉴바 아이콘에 점을 찍고 메뉴에 설치 항목을 띄운다.
 /// 메뉴바 앱이라 Sparkle 의 "부드러운 알림"을 쓴다: 앱이 앞에 있지 않을 때는 창을 띄우지 않고 표시만 한다.
 ///
-/// 코드 레포(jikwon-labs/Noteboard)는 공개라 토큰 없이도 받는다. 비공개였을 때 만든 코드라, GitHub 토큰이 있으면 붙인다.
-/// 토큰은 앱에 넣지 않고 이 맥에 로그인된 `gh` 에서 그때그때 읽는다(`gh auth token`).
+/// 업데이트 정보와 파일은 공개 레포(jikwon-labs/Noteboard)에서 로그인 없이 받는다. 사용자 정보는 보내지 않는다(PRIVACY.md).
 final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     @Published private(set) var availableVersion: String?
     @Published private(set) var isAvailable = false
-    /// gh 로그인이 없어 토큰을 못 읽었다(레포가 공개인 동안에는 없어도 업데이트를 받는다).
-    @Published private(set) var missingToken = false
 
     private var controller: SPUStandardUpdaterController?
     /// 업데이트를 설치하려고 앱을 다시 시작하기 직전(종료 확인을 건너뛰게 한다).
@@ -27,12 +24,12 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, S
         let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         self.controller = controller
         isAvailable = true
-        refreshToken {
-            controller.startUpdater()
-            if ProcessInfo.processInfo.environment["NOTEBOARD_UPDATE_PROBE"] != nil {
-                NSLog("noteboard: 업데이트 확인 시험 시작")
-                controller.updater.checkForUpdatesInBackground()
-            }
+        // dmg 주소가 GitHub API 주소라, 이 헤더가 없으면 파일 대신 JSON 이 온다.
+        controller.updater.httpHeaders = ["Accept": "application/octet-stream"]
+        controller.startUpdater()
+        if ProcessInfo.processInfo.environment["NOTEBOARD_UPDATE_PROBE"] != nil {
+            NSLog("noteboard: 업데이트 확인 시험 시작")
+            controller.updater.checkForUpdatesInBackground()
         }
     }
 
@@ -46,24 +43,8 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, S
 
     func checkForUpdates() {
         guard let controller else { return }
-        refreshToken {
-            NSApp.activate()
-            controller.checkForUpdates(nil)
-        }
-    }
-
-    /// gh 에서 토큰을 읽어 Sparkle 요청 헤더에 넣는다.
-    private func refreshToken(then done: @escaping () -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let token = GitHubToken.read()
-            DispatchQueue.main.async {
-                self.missingToken = token == nil
-                var headers = ["Accept": "application/octet-stream"]
-                if let token { headers["Authorization"] = "Bearer \(token)" }
-                self.controller?.updater.httpHeaders = headers
-                done()
-            }
-        }
+        NSApp.activate()
+        controller.checkForUpdates(nil)
     }
 
     private func setAvailable(_ version: String?) {
@@ -100,25 +81,5 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, S
 
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
         setAvailable(update.displayVersionString)
-    }
-}
-
-/// 이 맥에 로그인된 GitHub CLI 의 토큰. Finder 에서 띄운 앱은 PATH 가 짧아서 흔한 설치 경로를 직접 찾는다.
-enum GitHubToken {
-    static func read() -> String? {
-        let candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
-        guard let gh = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: gh)
-        process.arguments = ["auth", "token", "--hostname", "github.com"]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
     }
 }

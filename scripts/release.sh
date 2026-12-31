@@ -10,7 +10,7 @@
 # 업데이트는 이 레포 안에서 돈다(레포가 공개라 누구나 받을 수 있다):
 # - dmg 는 이 레포의 GitHub 릴리스에 올린다. 사람이 받아 설치하는 파일과 앱 안 업데이트(Sparkle)가 받는 파일이 같다.
 # - appcast.xml 은 main 에 커밋한다. 앱은 raw.githubusercontent.com 의 이 파일을 읽고,
-#   enclosure 주소(릴리스 첨부 파일의 API 주소)에서 dmg 를 받는다. gh 로그인이 있으면 토큰도 붙인다(없어도 된다).
+#   enclosure 주소(릴리스 첨부 파일의 API 주소)에서 dmg 를 받는다. 둘 다 로그인 없이 받는다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -11,7 +11,7 @@ if [ -z "$VERSION" ]; then echo "Version.swift 에서 버전을 읽지 못했다
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 # 업데이트 정보(appcast)를 받는 주소: 레포 main 의 appcast.xml(scripts/release.sh 가 갱신).
-# 레포가 공개라 토큰 없이 받는다. gh 로그인이 있으면 앱이 토큰을 붙인다(비공개였을 때 만든 코드, UpdaterController).
+# 레포가 공개라 로그인 없이 받는다.
 FEED_URL="${FEED_URL:-https://raw.githubusercontent.com/jikwon-labs/Noteboard/main/appcast.xml}"
 # Sparkle 서명 공개 키(scripts/sparkle-keys.sh 가 만든다). 없으면 업데이트 기능이 꺼진 채로 빌드된다.
 PUBLIC_KEY="$(tr -d '[:space:]' < Resources/SparklePublicKey.txt 2>/dev/null || true)"

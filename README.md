@@ -171,7 +171,8 @@ scripts/bundle.sh          # 서명된 build/Noteboard.app (NOTARIZE=1 이면 �
 
 - dmg 는 이 레포의 GitHub 릴리스에 올리고(1.3.0 까지는 zip 이었다), `appcast.xml` 은 main 에 커밋한다.
 - 앱은 `raw.githubusercontent.com/jikwon-labs/Noteboard/main/appcast.xml` 을 읽고(`SUFeedURL`), 거기 적힌 릴리스 첨부 파일의 API 주소(`api.github.com/repos/jikwon-labs/Noteboard/releases/assets/<번호>`)에서 dmg 를 받는다.
-- 레포가 비공개였을 때 만든 코드가 남아 있어서, 이 맥에 `gh` 로그인이 되어 있으면 앱이 그 토큰을 요청에 붙인다. 없어도 받는 데는 문제가 없다. 설정 창에 "gh auth login 이 필요합니다" 안내가 떠도 지금은 무시해도 된다.
+- 릴리스 첨부 파일의 API 주소는 `Accept: application/octet-stream` 헤더를 붙여야 파일이 온다(없으면 JSON 이 온다). 앱이 이 헤더를 붙인다(`UpdaterController`). 로그인 정보나 토큰은 보내지 않는다.
+- 1.4.1 까지는 이 맥에 `gh` 로그인이 있으면 그 토큰을 요청에 붙였다(레포가 비공개였을 때 만든 코드). 1.4.2 부터 없앴다.
 - `SUFeedURL` 이나 `appcast.xml` 위치를 바꾸면 이미 설치된 앱이 업데이트를 못 찾으니 바꾸지 않는다.
 
 배포할 때마다:
