@@ -1114,3 +1114,65 @@ final class SearchFoldingTests: XCTestCase {
         for q in ["가도", "없음", "apple 없음", "어제"] { XCTAssertFalse(found(q), q) }
     }
 }
+
+/// 짝 기호 찾기는 빠르게 하려고 정규식을 골라서 돌린다. 결과는 정규식을 그대로 돌린 것과 같아야 한다.
+final class InlineMarksTests: XCTestCase {
+    func testSameAsPlainRegex() {
+        var random = SystemRandomNumberGenerator()
+        let pieces = ["*", "**", "_", "__", "~~", "~", "[", "]", "](", ")", "(", "[a](b)", " ", "a", "가", "😀", "`", "***", "x y", "[[", "]]", "!"]
+        func ranges(_ found: [NSTextCheckingResult]) -> [[NSRange]] { found.map { m in (0..<m.numberOfRanges).map(m.range(at:)) } }
+        for _ in 0..<20_000 {
+            let text = (0..<Int.random(in: 1...14, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined()
+            let full = NSRange(location: 0, length: (text as NSString).length)
+            for (regex, fast) in [(MarkdownHighlighter.bold, InlineMarks.bold), (MarkdownHighlighter.italicStar, InlineMarks.italicStar),
+                                  (MarkdownHighlighter.italicUnderscore, InlineMarks.italicUnderscore),
+                                  (MarkdownHighlighter.strike, InlineMarks.strike), (MarkdownHighlighter.link, InlineMarks.links)] {
+                XCTAssertEqual(ranges(fast(text)), ranges(regex.matches(in: text, range: full)), "\(regex.pattern) \(text)")
+            }
+        }
+    }
+}
+
+/// 이상하게 생긴 큰 글(붙여 넣은 로그·JSON 등)에도 앱이 죽거나 멈추지 않아야 한다.
+final class HeavyTextTests: XCTestCase {
+    private func repeated(_ s: String, _ n: Int) -> String { String(repeating: s, count: n) }
+
+    func testNoFreezeOnLongLines() {
+        let texts = ["# a" + repeated(" ", 20_000) + "x", repeated("**a ", 10_000), repeated("__a ", 10_000), repeated("**a ", 10_000) + "b__",
+                     repeated("*a ", 10_000), repeated("_a ", 10_000), repeated("~~a ", 10_000), repeated("[a", 20_000), repeated("[a", 20_000) + "]",
+                     repeated("[a](b", 10_000), repeated("[[a", 20_000), repeated("`a ``b ", 5_000)]
+        for text in texts {
+            let start = Date()
+            _ = MarkdownHTML.render(text)
+            _ = MarkdownHighlighter.tokens(in: text)
+            // 고치기 전에는 4초에서 끝나지 않는 것까지 있었다. 느린 컴퓨터도 넉넉히 통과하는 선이다.
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2, String(text.prefix(20)))
+        }
+    }
+
+    func testDeepNestingDoesNotOverflow() {
+        XCTAssertTrue(MarkdownHTML.render(repeated(">", 20_000) + " 끝").contains("끝"))
+        let nested = (0..<5_000).map { repeated(" ", $0) + "- 항목\($0)" }.joined(separator: "\n")
+        XCTAssertTrue(MarkdownHTML.render(nested).contains("항목4999"))
+        let mixed = MarkdownHTML.render(repeated("- a\n1. b\n", 50_000))
+        XCTAssertEqual(mixed.components(separatedBy: "<ul>").count, 50_001)
+        XCTAssertTrue(mixed.hasSuffix("</ol>\n"))
+    }
+
+    /// 편집기는 긴 글을 토막 내어 꾸민다. 한 번에 꾸민 것과 같아야 한다.
+    func testTokensInPartsMatchWhole() {
+        let text = repeated("# 제목\n- [x] **굵게** `코드`\n```\n**코드 안**\n```\n~~~\n열린 채\n~~~\n", 20) + "```\n끝까지 코드\n**a**"
+        let ns = text as NSString
+        for size in [1, 7, 40, 500] {
+            var parts: [MarkdownToken] = []
+            var inFence = false
+            var at = 0
+            while at < ns.length {
+                let part = ns.paragraphRange(for: NSRange(location: at, length: min(size, ns.length - at)))
+                parts += MarkdownHighlighter.tokens(in: text, range: part, inFence: &inFence)
+                at = NSMaxRange(part)
+            }
+            XCTAssertEqual(parts, MarkdownHighlighter.tokens(in: text))
+        }
+    }
+}

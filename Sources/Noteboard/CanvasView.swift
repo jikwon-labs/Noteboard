@@ -89,10 +89,34 @@ final class CanvasView: NSView {
             if bitmap != nil { canvasRect = bitmapRect }
             return
         }
-        let old = pixels(in: bitmapRect.intersection(canvasRect))
+        if let old = bitmap { copyRows(from: old, at: bitmapRect, to: ctx, at: canvasRect) }
         bitmap = ctx
         bitmapRect = canvasRect
-        if let old { put(old) }
+    }
+
+    /// 두 비트맵이 겹치는 자리의 픽셀을 그대로 옮긴다. 큰 그림을 넓힐 때 복사본을 하나 더 만들지 않게 줄 단위로 바로 옮긴다.
+    private func copyRows(from old: CGContext, at oldRect: CGRect, to new: CGContext, at newRect: CGRect) {
+        let area = oldRect.intersection(newRect)
+        guard !area.isEmpty, let source = old.data, let target = new.data else { return }
+        func pixel(_ value: CGFloat) -> Int { Int((value * scale).rounded()) }
+        let sx = pixel(area.minX - oldRect.minX), sy = pixel(area.minY - oldRect.minY)
+        let tx = pixel(area.minX - newRect.minX), ty = pixel(area.minY - newRect.minY)
+        let width = min(pixel(area.width), old.width - sx, new.width - tx)
+        let height = min(pixel(area.height), old.height - sy, new.height - ty)
+        guard width > 0, height > 0 else { return }
+        for row in 0..<height {
+            memcpy(target + (ty + row) * new.bytesPerRow + tx * 4, source + (sy + row) * old.bytesPerRow + sx * 4, width * 4)
+        }
+    }
+
+    /// 그림 하나가 쓸 수 있는 픽셀 수(메모리 320MB). 화면을 끝없이 옮겨 가며 그리면 비트맵이 컴퓨터 메모리를 다 쓴다.
+    static let maxPixels: CGFloat = 80_000_000
+
+    /// 보기를 이 자리로 옮겨 그렸을 때 그림이 차지할 픽셀 수.
+    private func pixelCount(viewing offset: CGPoint) -> CGFloat {
+        let view = CGRect(origin: offset, size: bounds.size)
+        let area = (canvasRect.isEmpty ? view : canvasRect.union(view)).size
+        return area.width * area.height * scale * scale
     }
 
     /// 그림의 네모난 한 조각(그림 좌표)과 그 픽셀.
@@ -167,8 +191,12 @@ final class CanvasView: NSView {
 
     /// 보기를 그림 위에서 움직인다(오른쪽으로 끌면 그림이 오른쪽으로 따라온다).
     func pan(by delta: CGSize) {
-        offset.x -= delta.width
-        offset.y -= delta.height
+        // 그림이 너무 커질 자리로는 가지 않는다. 이미 큰 그림을 연 경우에는 그 안에서 움직일 수 있다.
+        let limit = max(Self.maxPixels, pixelCount(viewing: offset))
+        for step in [CGPoint(x: delta.width, y: 0), CGPoint(x: 0, y: delta.height)] {
+            let moved = CGPoint(x: offset.x - step.x, y: offset.y - step.y)
+            if pixelCount(viewing: moved) <= limit { offset = moved }
+        }
         needsDisplay = true
     }
 

@@ -167,10 +167,7 @@ final class EditorTextView: NSTextView {
         let edits = OrderedList.renumber(liveText, around: caret)
         guard let firstEdit = edits.first, let lastEdit = edits.last else { return }
         let span = NSRange(location: firstEdit.range.location, length: NSMaxRange(lastEdit.range) - firstEdit.range.location)
-        let local = edits.reversed().reduce(liveText.substring(with: span)) { text, edit in
-            TextEdit(range: NSRange(location: edit.range.location - span.location, length: edit.range.length),
-                     replacement: edit.replacement).applied(to: text)
-        }
+        let local = OrderedList.applying(edits, in: liveText, span: span)
         // 여러 줄을 한 번에 바꿔 넣지만 줄 수는 그대로다.
         keepsBookmarks = true
         defer { keepsBookmarks = false }

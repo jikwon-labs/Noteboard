@@ -42,9 +42,14 @@ public enum MarkdownHighlighter {
 
     /// `range` 안의 줄만 본다. `range` 는 줄 맨 앞에서 시작해야 하고, `inFence` 는 그 첫 줄이 코드 블록 안인지.
     public static func tokens(in text: String, range: NSRange, inFence startsInFence: Bool) -> [MarkdownToken] {
+        var inFence = startsInFence
+        return tokens(in: text, range: range, inFence: &inFence)
+    }
+
+    /// 여러 토막으로 나눠 부를 때 쓴다. `inFence` 는 다음 토막의 첫 줄이 코드 블록 안인지로 바뀐다.
+    public static func tokens(in text: String, range: NSRange, inFence: inout Bool) -> [MarkdownToken] {
         let ns = text as NSString
         var out: [MarkdownToken] = []
-        var inFence = startsInFence
         var loc = range.location
         while loc < min(NSMaxRange(range), ns.length) {
             var lineEnd = 0
@@ -161,25 +166,25 @@ public enum MarkdownHighlighter {
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: NSMaxRange(title), length: 2))))
             protected.append(m.range)
         } }
-        if scan.hasBracket { for m in link.matches(in: text, range: full) where isFree(m.range) {
+        if scan.hasBracket { for m in InlineMarks.links(in: text) where isFree(m.range) {
             let textRange = m.range(at: 1)
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: m.range.location, length: 1))))
             out.append(MarkdownToken(.link, shifted(textRange)))
             let tailStart = textRange.location + textRange.length
             out.append(MarkdownToken(.syntax, shifted(NSRange(location: tailStart, length: m.range.location + m.range.length - tailStart))))
         } }
-        func wrapped(_ regex: NSRegularExpression, markerLength: Int, style: MarkdownStyle) {
-            for m in regex.matches(in: text, range: full) where isFree(m.range) {
+        func wrapped(_ found: [NSTextCheckingResult], markerLength: Int, style: MarkdownStyle) {
+            for m in found where isFree(m.range) {
                 let whole = m.range
                 out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location, length: markerLength))))
                 out.append(MarkdownToken(style, shifted(NSRange(location: whole.location + markerLength, length: whole.length - markerLength * 2))))
                 out.append(MarkdownToken(.syntax, shifted(NSRange(location: whole.location + whole.length - markerLength, length: markerLength))))
             }
         }
-        if scan.hasStar || scan.hasUnderscore { wrapped(bold, markerLength: 2, style: .bold) }
-        if scan.hasStar { wrapped(italicStar, markerLength: 1, style: .italic) }
-        if scan.hasUnderscore { wrapped(italicUnderscore, markerLength: 1, style: .italic) }
-        if scan.hasTilde { wrapped(strike, markerLength: 2, style: .strikethrough) }
+        if scan.hasStar || scan.hasUnderscore { wrapped(InlineMarks.bold(in: text), markerLength: 2, style: .bold) }
+        if scan.hasStar { wrapped(InlineMarks.italicStar(in: text), markerLength: 1, style: .italic) }
+        if scan.hasUnderscore { wrapped(InlineMarks.italicUnderscore(in: text), markerLength: 1, style: .italic) }
+        if scan.hasTilde { wrapped(InlineMarks.strike(in: text), markerLength: 2, style: .strikethrough) }
         if scan.hasHash { for r in NoteTags.ranges(inLine: text) where isFree(r) {
             out.append(MarkdownToken(.tag, shifted(r)))
         } }

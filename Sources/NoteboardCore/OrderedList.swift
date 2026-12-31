@@ -109,7 +109,21 @@ public enum OrderedList {
 
     /// 편집들을 한 번에 적용한 글(시험용).
     public static func renumbered(_ text: String, around location: Int) -> String {
-        renumber(text, around: location).reversed().reduce(text) { $1.applied(to: $0) }
+        let ns = text as NSString
+        return applying(renumber(ns, around: location), in: ns, span: NSRange(location: 0, length: ns.length))
+    }
+
+    /// `span` 안의 글에 편집들(앞에서부터 순서대로, 안 겹침)을 적용한 글. 하나씩 바꾸면 그때마다 글을 통째로 복사해서 긴 목록에서 느리다.
+    public static func applying(_ edits: [TextEdit], in ns: NSString, span: NSRange) -> String {
+        let out = NSMutableString()
+        var at = span.location
+        for edit in edits {
+            out.append(ns.substring(with: NSRange(location: at, length: edit.range.location - at)))
+            out.append(edit.replacement)
+            at = NSMaxRange(edit.range)
+        }
+        out.append(ns.substring(with: NSRange(location: at, length: NSMaxRange(span) - at)))
+        return out as String
     }
 
     private struct Item {

@@ -19,7 +19,10 @@ public enum MarkdownHTML {
         var lettered = false
     }
 
-    private static func renderBlocks(_ lines: ArraySlice<String>) -> String {
+    /// 인용과 목록은 이만큼까지만 겹친다. 그보다 깊으면 겹치지 않고 그대로 보여 준다(끝없이 겹친 글을 열면 스택이 넘쳐 앱이 죽는다).
+    private static let maxNesting = 100
+
+    private static func renderBlocks(_ lines: ArraySlice<String>, level: Int = 0) -> String {
         var html = ""
         var i = lines.startIndex
         var paragraph: [String] = []
@@ -57,8 +60,8 @@ public enum MarkdownHTML {
             }
             if scan.mayBeHeading, let h = match(headingRegex, line) {
                 flushParagraph()
-                let level = h[1].count
-                html += "<h\(level)>" + inline(h[2]) + "</h\(level)>\n"
+                let size = h[1].count
+                html += "<h\(size)>" + inline(headingText(h[2])) + "</h\(size)>\n"
                 i += 1
                 continue
             }
@@ -68,14 +71,14 @@ public enum MarkdownHTML {
                 i += 1
                 continue
             }
-            if scan.mayBeQuote, match(quoteRegex, line) != nil {
+            if scan.mayBeQuote, level < maxNesting, match(quoteRegex, line) != nil {
                 flushParagraph()
                 var inner: [String] = []
                 while i < lines.endIndex, let q = match(quoteRegex, lines[i]) {
                     inner.append(q[2])
                     i += 1
                 }
-                html += "<blockquote>\n" + renderBlocks(inner[...]) + "</blockquote>\n"
+                html += "<blockquote>\n" + renderBlocks(inner[...], level: level + 1) + "</blockquote>\n"
                 continue
             }
             if listItem(line) != nil {
@@ -131,35 +134,45 @@ public enum MarkdownHTML {
     }
 
     /// `depth` 는 바깥에 있는 번호 목록이 몇 겹인지. 글자로 쓴 목록은 한 겹 안이면 a., 두 겹 안이면 i. 로 보인다.
-    private static func renderList(_ items: ArraySlice<ListItem>, depth: Int = 0) -> String {
-        guard let first = items.first else { return "" }
-        let base = first.indent
-        var html: String
-        if first.ordered {
-            html = "<ol" + (first.lettered ? " type=\"\(depth % 3 == 2 ? "i" : "a")\"" : "") + (first.start == 1 ? "" : " start=\"\(first.start)\"") + ">\n"
-        } else {
-            html = "<ul>\n"
-        }
+    /// `level` 은 목록이 몇 겹 겹쳤는지.
+    private static func renderList(_ items: ArraySlice<ListItem>, depth: Int = 0, level: Int = 0) -> String {
+        var html = ""
         var idx = items.startIndex
         while idx < items.endIndex {
-            let item = items[idx]
-            // 같은 단계에서 글머리표 ↔ 번호가 바뀌면 목록을 새로 연다.
-            if item.indent <= base, item.ordered != first.ordered { break }
-            var j = idx + 1
-            while j < items.endIndex, items[j].indent > base { j += 1 }
-            if let done = item.task {
-                html += "<li class=\"task\"><input type=\"checkbox\" disabled\(done ? " checked" : "")> "
-                html += done ? "<span class=\"done\">" + inline(item.content) + "</span>" : inline(item.content)
+            let first = items[idx]
+            let base = first.indent
+            if first.ordered {
+                html += "<ol" + (first.lettered ? " type=\"\(depth % 3 == 2 ? "i" : "a")\"" : "") + (first.start == 1 ? "" : " start=\"\(first.start)\"") + ">\n"
             } else {
-                html += "<li>" + inline(item.content)
+                html += "<ul>\n"
             }
-            if j > idx + 1 { html += "\n" + renderList(items[(idx + 1)..<j], depth: depth + (first.ordered ? 1 : 0)) }
-            html += "</li>\n"
-            idx = j
+            while idx < items.endIndex {
+                let item = items[idx]
+                // 같은 단계에서 글머리표 ↔ 번호가 바뀌면 목록을 새로 연다.
+                if item.indent <= base, item.ordered != first.ordered { break }
+                var j = idx + 1
+                if level < maxNesting { while j < items.endIndex, items[j].indent > base { j += 1 } }
+                if let done = item.task {
+                    html += "<li class=\"task\"><input type=\"checkbox\" disabled\(done ? " checked" : "")> "
+                    html += done ? "<span class=\"done\">" + inline(item.content) + "</span>" : inline(item.content)
+                } else {
+                    html += "<li>" + inline(item.content)
+                }
+                if j > idx + 1 {
+                    html += "\n" + renderList(items[(idx + 1)..<j], depth: depth + (first.ordered ? 1 : 0), level: level + 1)
+                }
+                html += "</li>\n"
+                idx = j
+            }
+            html += first.ordered ? "</ol>\n" : "</ul>\n"
         }
-        html += first.ordered ? "</ol>\n" : "</ul>\n"
-        if idx < items.endIndex { html += renderList(items[idx...], depth: depth) }
         return html
+    }
+
+    /// 제목 끝의 공백과 닫는 `#` 을 뗀다(`## 제목 ##`).
+    private static func headingText(_ raw: String) -> String {
+        func trimmed(_ s: Substring, _ drop: (Character) -> Bool) -> Substring { s[..<(s.lastIndex { !drop($0) }.map(s.index(after:)) ?? s.startIndex)] }
+        return String(trimmed(trimmed(trimmed(raw[...], \.isWhitespace)) { $0 == "#" }, \.isWhitespace))
     }
 
     // MARK: - 표
@@ -235,29 +248,29 @@ public enum MarkdownHTML {
         // 코드 조각은 안쪽을 꾸미지 않도록 자리 표시로 빼 둔다.
         var codes: [String] = []
         if scan.hasBacktick {
-            s = replace(codeRegex, in: s) { groups in
+            s = replace(MarkdownHighlighter.code.matches(in: s, range: whole(s)), in: s) { groups in
                 codes.append(groups[2])
                 return "\u{1}\(codes.count - 1)\u{1}"
             }
         }
         if scan.hasBracket {
-            s = replace(WikiLink.regex, in: s) { g in
+            s = replace(WikiLink.regex.matches(in: s, range: whole(s)), in: s) { g in
                 let title = g[1].trimmingCharacters(in: .whitespaces)
                 return "<a class=\"wiki\" href=\"\(wikiURL(title))\">\(title)</a>"
             }
-            s = replace(linkRegex, in: s) { g in
+            s = replace(InlineMarks.links(in: s), in: s) { g in
                 "<a href=\"\(safeURL(g[2]))\">\(g[1])</a>"
             }
         }
-        if s.contains("://") { s = replace(autolinkRegex, in: s) { g in "<a href=\"\(g[0])\">\(g[0])</a>" } }
-        if scan.hasStar || scan.hasUnderscore { s = replace(MarkdownHighlighter.bold, in: s) { g in "<strong>\(g[2])</strong>" } }
-        if scan.hasStar { s = replace(MarkdownHighlighter.italicStar, in: s) { g in "<em>\(g[1])</em>" } }
-        if scan.hasUnderscore { s = replace(MarkdownHighlighter.italicUnderscore, in: s) { g in "<em>\(g[1])</em>" } }
-        if scan.hasTilde { s = replace(MarkdownHighlighter.strike, in: s) { g in "<del>\(g[1])</del>" } }
+        if s.contains("://") { s = replace(autolinkRegex.matches(in: s, range: whole(s)), in: s) { g in "<a href=\"\(g[0])\">\(g[0])</a>" } }
+        if scan.hasStar || scan.hasUnderscore { s = replace(InlineMarks.bold(in: s), in: s) { g in "<strong>\(g[2])</strong>" } }
+        if scan.hasStar { s = replace(InlineMarks.italicStar(in: s), in: s) { g in "<em>\(g[1])</em>" } }
+        if scan.hasUnderscore { s = replace(InlineMarks.italicUnderscore(in: s), in: s) { g in "<em>\(g[1])</em>" } }
+        if scan.hasTilde { s = replace(InlineMarks.strike(in: s), in: s) { g in "<del>\(g[1])</del>" } }
         if scan.hasHash { s = replaceTags(in: s) }
         if codes.isEmpty { return s }
         // 자리 표시는 한 번에 되돌린다(조각마다 줄 전체를 다시 훑지 않게).
-        return replace(codeMarkRegex, in: s) { g in
+        return replace(codeMarkRegex.matches(in: s, range: whole(s)), in: s) { g in
             Int(g[1]).flatMap { codes.indices.contains($0) ? "<code>\(codes[$0])</code>" : nil } ?? g[0]
         }
     }
@@ -316,11 +329,14 @@ public enum MarkdownHTML {
         }
     }
 
-    private static func replace(_ regex: NSRegularExpression, in s: String, _ make: ([String]) -> String) -> String {
+    private static func whole(_ s: String) -> NSRange { NSRange(location: 0, length: (s as NSString).length) }
+
+    private static func replace(_ found: [NSTextCheckingResult], in s: String, _ make: ([String]) -> String) -> String {
+        if found.isEmpty { return s }
         let ns = s as NSString
         var result = ""
         var last = 0
-        for m in regex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+        for m in found {
             result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             let groups = (0..<m.numberOfRanges).map { idx -> String in
                 let r = m.range(at: idx)
@@ -334,14 +350,12 @@ public enum MarkdownHTML {
     }
 
     private static let fenceRegex = try! NSRegularExpression(pattern: #"^\s{0,3}(```|~~~)(.*)$"#)
-    private static let headingRegex = try! NSRegularExpression(pattern: #"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$"#)
+    private static let headingRegex = try! NSRegularExpression(pattern: #"^\s{0,3}(#{1,6})\s++(.*+)\s*#*\s*$"#)
     private static let quoteRegex = try! NSRegularExpression(pattern: #"^(\s*>\s?)(.*)$"#)
     private static let bulletRegex = try! NSRegularExpression(pattern: #"^(\s*)[-*+]\s+(\[([ xX])\]\s+)?(.*)$"#)
     private static let letteredRegex = try! NSRegularExpression(pattern: #"^([ \t]+)((?:[a-z]{1,2}|[ivxlc]{1,7}))[.)]\s+(.*)$"#)
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
-    private static let codeRegex = try! NSRegularExpression(pattern: #"(`+)(.+?)\1"#)
     private static let codeMarkRegex = try! NSRegularExpression(pattern: "\u{1}([0-9]+)\u{1}")
-    private static let linkRegex = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]*)\)"#)
     private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>])\bhttps?://[^\s<]+"#)
 }

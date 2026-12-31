@@ -55,24 +55,42 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             guard let tv = textView, !tv.hasMarkedText() else { return }
             tv.typingAttributes = base
         }
-        if format == .markdown, range.length > 0 {
-            for token in MarkdownHighlighter.tokens(in: text, range: range, inFence: inFence) {
-                guard NSMaxRange(token.range) <= storage.length, token.range.length > 0 else { continue }
-                storage.addAttributes(look.attributes(for: token.style), range: token.range)
+        // 토막마다 따로 꾸며서 완성한 뒤 앞에서부터 옮긴다. 글 전체에 바로 꾸미면 이미 나뉜 조각 사이에 끼워 넣느라
+        // 줄 수의 제곱으로 느려진다(10만 줄을 붙이면 끝나지 않는다).
+        let ns = text as NSString
+        var inFence = inFence
+        var at = range.location
+        while at < NSMaxRange(range) {
+            let part = ns.paragraphRange(for: NSRange(location: at, length: min(Self.partLength, NSMaxRange(range) - at)))
+            styledPart(text, part, inFence: &inFence).enumerateAttributes(in: NSRange(location: 0, length: part.length)) { attributes, run, _ in
+                storage.setAttributes(attributes, range: NSRange(location: part.location + run.location, length: run.length))
             }
-            applyHangingIndents(to: storage, text: text, range: range)
+            at = NSMaxRange(part)
         }
         // SF Mono 에 없는 한글 등은 대체 글꼴로 바꿔 줘야 보인다. 글꼴을 새로 칠했으니 다시 맞춘다.
         storage.fixAttributes(in: range)
     }
 
-    /// 목록 항목·들여 쓴 줄이 길어 줄이 넘어가면 둘째 줄부터 내용이 시작한 자리에 맞춘다.
-    private func applyHangingIndents(to storage: NSTextStorage, text: String, range: NSRange) {
+    private static let partLength = 8192
+
+    /// 글의 한 토막(문단 단위)을 꾸민 것. 대체 글꼴까지 맞춰 둔다.
+    private func styledPart(_ text: String, _ part: NSRange, inFence: inout Bool) -> NSAttributedString {
         let ns = text as NSString
-        for prefix in HangingIndent.prefixes(in: text, range: range) {
-            storage.addAttribute(.paragraphStyle, value: look.paragraphStyle(forPrefix: ns.substring(with: prefix)),
-                                 range: ns.paragraphRange(for: prefix))
+        let out = NSMutableAttributedString(string: ns.substring(with: part), attributes: look.base)
+        if format == .markdown {
+            for token in MarkdownHighlighter.tokens(in: text, range: part, inFence: &inFence) where token.range.length > 0 {
+                out.addAttributes(look.attributes(for: token.style),
+                                  range: NSRange(location: token.range.location - part.location, length: token.range.length))
+            }
+            // 목록 항목·들여 쓴 줄이 길어 줄이 넘어가면 둘째 줄부터 내용이 시작한 자리에 맞춘다.
+            for prefix in HangingIndent.prefixes(in: text, range: part) {
+                let paragraph = ns.paragraphRange(for: prefix)
+                out.addAttribute(.paragraphStyle, value: look.paragraphStyle(forPrefix: ns.substring(with: prefix)),
+                                 range: NSRange(location: paragraph.location - part.location, length: paragraph.length))
+            }
         }
+        out.fixAttributes(in: NSRange(location: 0, length: out.length))
+        return out
     }
 }
 

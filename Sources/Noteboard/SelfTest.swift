@@ -695,6 +695,7 @@ enum SelfTest {
             check(!canvas.isErasing && canvas.pen.width == 4, "굵기를 고르면 지우개가 꺼지고 그 굵기가 된다")
         }
         if let canvas { checkCanvasUndo(canvas, check: check) }
+        checkCanvasLimit(check: check)
         let pngData = canvas?.pngData()
         let pngSize = sketch.attachedDrawingURL.flatMap { NSImage(contentsOf: $0)?.size } ?? .zero
         check(pngSize.width >= half - 2 && pngSize.height > 50, "PNG 크기가 그림판 크기만 하다: \(pngSize)")
@@ -1086,6 +1087,22 @@ enum SelfTest {
         for n in 1...steps.count { undo.redo(); same = same && pixels() == states[n] }
         check(same, "다시 실행하면 그 뒤 그림과 픽셀까지 같다")
         for _ in steps { undo.undo() }
+    }
+
+    /// 화면을 멀리 옮겨 가며 그려도 비트맵이 메모리를 다 쓸 만큼 커지지 않고, 처음 자리로 돌아올 수 있다.
+    private static func checkCanvasLimit(check: (Bool, String) -> Void) {
+        let canvas = CanvasView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let line = [NSPoint(x: 10, y: 10), NSPoint(x: 500, y: 300)]
+        canvas.commitStroke(line)
+        for _ in 0..<60 {
+            canvas.pan(by: CGSize(width: -900, height: 700))
+            canvas.commitStroke(line)
+        }
+        let size = canvas.pngData().flatMap { NSBitmapImageRep(data: $0) }.map { CGFloat($0.pixelsWide) * CGFloat($0.pixelsHigh) } ?? 0
+        check(size > 0 && size <= CanvasView.maxPixels * 1.01, "멀리 옮겨 가며 그려도 그림 크기에 한도가 있다: \(Int(size))px")
+        let far = canvas.offset
+        canvas.pan(by: CGSize(width: 900, height: -700))
+        check(far != .zero && canvas.offset != far, "한도에 닿아도 되돌아올 수 있다: \(far) → \(canvas.offset)")
     }
 
     private static func findHandle(in view: NSView?) -> SplitHandleView? {
