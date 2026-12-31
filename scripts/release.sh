@@ -7,10 +7,10 @@
 # 필요한 것: main 에서 깨끗한 작업 트리, Developer ID 인증서, 공증 계정(NOTARY_PROFILE, 기본 symboard-notary),
 #           Sparkle 키(scripts/sparkle-keys.sh), 로그인된 gh.
 #
-# 레포가 비공개라 업데이트도 이 레포 안에서 돈다:
+# 업데이트는 이 레포 안에서 돈다(레포가 공개라 누구나 받을 수 있다):
 # - dmg 는 이 레포의 GitHub 릴리스에 올린다. 사람이 받아 설치하는 파일과 앱 안 업데이트(Sparkle)가 받는 파일이 같다.
-# - appcast.xml 은 main 에 커밋한다. 앱은 raw.githubusercontent.com 의 이 파일을 gh 토큰을 붙여 읽고,
-#   enclosure 주소(릴리스 첨부 파일의 API 주소)도 토큰을 붙여 받는다.
+# - appcast.xml 은 main 에 커밋한다. 앱은 raw.githubusercontent.com 의 이 파일을 읽고,
+#   enclosure 주소(릴리스 첨부 파일의 API 주소)에서 dmg 를 받는다. gh 로그인이 있으면 토큰도 붙인다(없어도 된다).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -134,7 +134,7 @@ git push origin main "v$NEW"
 gh release create "v$NEW" build/Noteboard.dmg --repo "$REPO" --title "noteboard $NEW" --notes-file "$NOTES"
 rm -f "$NOTES"
 
-# 릴리스 첨부 파일의 API 주소(토큰 + Accept: application/octet-stream 으로 받는다).
+# 릴리스 첨부 파일의 API 주소(Accept: application/octet-stream 으로 받는다).
 ASSET_URL="$(gh api "repos/$REPO/releases/tags/v$NEW" --jq '.assets[] | select(.name == "Noteboard.dmg") | .url')"
 [ -n "$ASSET_URL" ] || die "릴리스 첨부 파일 주소를 못 찾았다. appcast.xml 을 직접 갱신해야 한다"
 

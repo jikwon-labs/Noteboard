@@ -5,12 +5,12 @@ import Sparkle
 /// Sparkle 자동 업데이트. 새 버전이 있으면 메뉴바 아이콘에 점을 찍고 메뉴에 설치 항목을 띄운다.
 /// 메뉴바 앱이라 Sparkle 의 "부드러운 알림"을 쓴다: 앱이 앞에 있지 않을 때는 창을 띄우지 않고 표시만 한다.
 ///
-/// 코드 레포(jikwon-labs/Noteboard)가 비공개라, 업데이트 정보와 파일을 받을 때 GitHub 토큰을 붙인다.
+/// 코드 레포(jikwon-labs/Noteboard)는 공개라 토큰 없이도 받는다. 비공개였을 때 만든 코드라, GitHub 토큰이 있으면 붙인다.
 /// 토큰은 앱에 넣지 않고 이 맥에 로그인된 `gh` 에서 그때그때 읽는다(`gh auth token`).
 final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     @Published private(set) var availableVersion: String?
     @Published private(set) var isAvailable = false
-    /// gh 로그인이 없어 토큰을 못 읽었다(업데이트 확인이 실패한다).
+    /// gh 로그인이 없어 토큰을 못 읽었다(레포가 공개인 동안에는 없어도 업데이트를 받는다).
     @Published private(set) var missingToken = false
 
     private var controller: SPUStandardUpdaterController?
