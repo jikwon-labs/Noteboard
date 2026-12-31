@@ -667,14 +667,26 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if isPreviewing { preview?.show(markdown: text, fontSize: CGFloat(Preferences.shared.fontSize)) }
     }
 
-    /// 다른 노트에서 보낸 글을 끝에 붙인다(실행 취소 가능).
-    func appendText(_ text: String) {
+    /// 다른 노트에서 보낸 글을 끝에 붙이고 저장한다(실행 취소 가능). 저장하지 못하면 붙이기 전으로 돌려놓고 false.
+    func appendAndSave(_ text: String) -> Bool {
         if textView.hasMarkedText() { textView.unmarkText() }
-        setText(NoteText.appending(text, to: textView.string))
+        // 먼저 저장하고 밖에서 바뀐 글을 읽어 둔다. 옛 글에 붙였다가 되돌리면 나중에 밖의 글을 덮어쓰게 된다.
+        saveNow()
+        checkExternalChange()
+        guard !note.hasUnsavedText else { return false }
+        let before = textView.string, bookmarks = textView.bookmarks
+        setText(NoteText.appending(text, to: before))
+        saveNow()
+        guard note.hasUnsavedText else { return true }
+        // 붙인 것을 남겨 두면 다음에 다시 붙일 때 같은 글이 두 번 들어간다.
+        setText(before)
+        textView.bookmarks = bookmarks
+        saveNow()
+        return false
     }
 
     /// 글 전체를 바꾼다(실행 취소 가능).
-    func setText(_ text: String) {
+    private func setText(_ text: String) {
         let full = NSRange(location: 0, length: (textView.string as NSString).length)
         textView.apply(TextEdit(range: full, replacement: text), caret: min(full.length, (text as NSString).length))
         note.text = textView.string

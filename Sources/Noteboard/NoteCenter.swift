@@ -282,13 +282,8 @@ final class NoteCenter {
         do {
             if let open = self.controller(for: target.url) {
                 // 열려 있는 노트는 그 창의 편집기에 붙여야 고치던 내용과 섞이지 않는다.
-                let before = open.editorTextView.string
-                open.appendText(text)
-                open.saveNow()
-                if open.note.hasUnsavedText {
-                    // 붙인 것을 남겨 두면 다음에 다시 붙일 때 같은 글이 두 번 들어간다.
-                    open.setText(before)
-                    _ = ask("다른 노트에 붙인 글을 저장하지 못했습니다", "글을 잃지 않게 원래 노트를 그대로 둡니다.", [])
+                guard open.appendAndSave(text) else {
+                    _ = ask("다른 노트에 붙이지 못했습니다", "그 노트를 저장할 수 없습니다. 글을 잃지 않게 원래 노트를 그대로 둡니다.", [])
                     return
                 }
             } else {
