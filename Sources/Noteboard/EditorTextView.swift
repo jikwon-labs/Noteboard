@@ -182,12 +182,12 @@ final class EditorTextView: NSTextView {
 
     // MARK: 체크리스트
 
-    /// 편집 하나를 실행 취소할 수 있게 적용한다.
-    func apply(_ edit: TextEdit, caret: Int? = nil) {
+    /// 편집 하나를 실행 취소할 수 있게 적용한다. 있던 글을 그대로 돌려놓을 때는 `renumbersLists` 를 끈다.
+    func apply(_ edit: TextEdit, caret: Int? = nil, renumbersLists: Bool = true) {
         guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
         let keep = selectedRange()
         replaceCharacters(in: edit.range, with: edit.replacement)
-        didChangeText()
+        if renumbersLists { didChangeText() } else { withoutAutoRenumber { didChangeText() } }
         let length = liveText.length
         setSelectedRange(NSRange(location: min(caret ?? keep.location, length), length: 0))
     }

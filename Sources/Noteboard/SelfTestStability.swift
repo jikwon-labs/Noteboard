@@ -211,6 +211,16 @@ extension SelfTest {
             for name in ["바뀐.png", "바뀐 그림.png"] { try? Data("깨짐".utf8).write(to: url(name)) }
             c.checkExternalChange()
             d?.checkExternalChange()
+            // 폴더를 볼 수 없을 뿐인데 파일이 없어진 것으로 여기면 안 된다.
+            chmod(folder.path, 0)
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            chmod(folder.path, 0o755)
+            c.drawingPanel?.canvas.commitStroke(line)
+            d?.canvas.commitStroke(line)
+            c.saveNow()
+            d?.saveNow()
+            check(text("바뀐.png") == "깨짐" && text("바뀐 그림.png") == "깨짐", "폴더를 잠깐 볼 수 없어도 읽지 못한 그림을 계속 지킨다")
             for name in ["바뀐.png", "바뀐 그림.png"] { try? fm.removeItem(at: url(name)) }
             c.checkExternalChange()
             d?.checkExternalChange()
@@ -375,12 +385,13 @@ extension SelfTest {
         reset()
         do {
             // 고친 것 없이 열어 둔 노트에 붙이는데, 밖에서는 바뀌었고 저장은 안 될 때.
-            put("한 줄", "받을.md")
+            put("받을 글", "받을.md")
             put("보낼 글", "보낼.md")
             let target = open("받을.md"), source = open("보낼.md")
             target.editorTextView.toggleBookmark(line: 0)
             Thread.sleep(forTimeInterval: 0.02)
-            put("밖에서 바꾼 줄", "받을.md")
+            // 번호가 이어지지 않는 목록: 되돌릴 때 번호를 다시 매기면 안 된다.
+            put("1. 밖에서\n3. 바꾼 줄", "받을.md")
             lock("받을.md", true)
             func append() { center.append(source, to: center.summaries.first { $0.url.lastPathComponent == "받을.md" }!) }
             append()
@@ -389,9 +400,9 @@ extension SelfTest {
             lock("받을.md", false)
             spin(0.8)
             target.saveNow()
-            check(text("받을.md") == "밖에서 바꾼 줄", "취소된 붙이기가 나중에 밖의 글을 덮어쓰지 않는다: \(text("받을.md") ?? "")")
+            check(text("받을.md") == "1. 밖에서\n3. 바꾼 줄", "취소된 붙이기가 나중에 밖의 글을 덮어쓰지 않는다: \(text("받을.md") ?? "")")
             append()
-            check(text("받을.md")?.hasPrefix("밖에서 바꾼 줄") == true && text("받을.md")?.contains("보낼 글") == true && files() == ["받을.md"],
+            check(text("받을.md")?.hasPrefix("1. 밖에서\n3. 바꾼 줄") == true && text("받을.md")?.contains("보낼 글") == true && files() == ["받을.md"],
                   "붙이기는 밖에서 바뀐 글 뒤에 붙는다: \(text("받을.md") ?? "") \(files())")
         }
         reset()

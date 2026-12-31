@@ -134,7 +134,10 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
     /// 다른 프로그램이 PNG 를 바꿨으면(여기서 고친 게 없을 때) 다시 읽는다.
     func checkExternalChange() {
         guard let url = drawing.fileURL, !saver.isDirty else { return }
-        guard FileManager.default.fileExists(atPath: url.path) else { canvas.unreadableFileRemoved(); return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            if NoteLibrary.isMissing(url) { canvas.unreadableFileRemoved() }
+            return
+        }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
         // 권한만 풀리면 수정 시각은 그대로라, 읽지 못한 그림은 매번 다시 읽어 본다.
         guard modified != drawing.knownModificationDate || canvas.isUnreadable else { return }

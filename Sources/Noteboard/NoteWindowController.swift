@@ -679,16 +679,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         saveNow()
         guard note.hasUnsavedText else { return true }
         // 붙인 것을 남겨 두면 다음에 다시 붙일 때 같은 글이 두 번 들어간다.
-        setText(before)
+        setText(before, renumbersLists: false)
         textView.bookmarks = bookmarks
         saveNow()
         return false
     }
 
     /// 글 전체를 바꾼다(실행 취소 가능).
-    private func setText(_ text: String) {
+    private func setText(_ text: String, renumbersLists: Bool = true) {
         let full = NSRange(location: 0, length: (textView.string as NSString).length)
-        textView.apply(TextEdit(range: full, replacement: text), caret: min(full.length, (text as NSString).length))
+        textView.apply(TextEdit(range: full, replacement: text), caret: min(full.length, (text as NSString).length), renumbersLists: renumbersLists)
         note.text = textView.string
     }
 
@@ -696,7 +696,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func checkExternalDrawingChange() {
         guard isDrawingVisible, let panel = drawingPanel else { return }
         guard let url = attachedDrawingURL else {
-            panel.canvas.unreadableFileRemoved()
+            if let url = note.fileURL, NoteLibrary.isMissing(NoteLibrary.attachedDrawingURL(for: url)) { panel.canvas.unreadableFileRemoved() }
             return
         }
         guard drawingSaver?.isDirty != true else { return }

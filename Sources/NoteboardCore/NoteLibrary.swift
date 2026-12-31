@@ -62,6 +62,12 @@ public struct NoteLibrary: Sendable {
         textURL.deletingPathExtension().appendingPathExtension(NoteFormat.drawing.fileExtension)
     }
 
+    /// 파일이 없는 것이 확실한지. `fileExists` 는 폴더를 볼 권한이 없을 때도 없다고 답한다.
+    public static func isMissing(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) != 0 && errno == ENOENT
+    }
+
     /// 글 노트에 붙은 그림이 있으면 그 주소.
     public func attachedDrawing(for textURL: URL) -> URL? {
         guard NoteFormat(fileExtension: textURL.pathExtension)?.isText == true else { return nil }
