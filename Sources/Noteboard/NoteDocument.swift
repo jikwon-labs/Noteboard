@@ -12,6 +12,8 @@ final class NoteDocument {
     var text: String
     let created: Date
     private(set) var savedText: String
+    /// 밖에서 고친 글 가운데 이미 사본으로 남긴 것. 저장이 실패해 다시 저장할 때 같은 사본을 또 만들지 않게 한다.
+    var keptOutsideText: String?
     /// 마지막으로 읽거나 쓴 시점의 파일 수정 시각. 다른 편집기가 고쳤는지 판단할 때 쓴다.
     var knownModificationDate: Date?
 
@@ -53,21 +55,16 @@ final class NoteDocument {
 
     func markSaved(modificationDate: Date?) {
         savedText = text
+        keptOutsideText = nil
         knownModificationDate = modificationDate
         // 통째로 바꿔 쓰는 저장이라 번호가 바뀐다.
-        rememberFile()
-    }
-
-    /// 파일에 지금 이 글이 있다는 것만 적는다(쓰던 글은 그대로 두고, 아직 저장 안 된 것으로 남는다).
-    func markOnDisk(_ diskText: String, modificationDate: Date?) {
-        savedText = diskText
-        knownModificationDate = modificationDate
         rememberFile()
     }
 
     func replaceFromDisk(_ newText: String, modificationDate: Date?) {
         text = newText
         savedText = newText
+        keptOutsideText = nil
         knownModificationDate = modificationDate
         rememberFile()
     }

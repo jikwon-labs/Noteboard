@@ -415,7 +415,13 @@ extension SelfTest {
             put("1. 밖에서\n3. 바꾼 줄", "받을.md")
             lock("받을.md", true)
             func append() { center.append(source, to: center.summaries.first { $0.url.lastPathComponent == "받을.md" }!) }
+            // 밖에서 바뀐 글을 읽은 뒤의 편집 기록과 커서.
+            target.checkExternalChange()
+            target.editorTextView.bookmarks = [0]
+            target.editorTextView.setSelectedRange(NSRange(location: 2, length: 3))
             append()
+            check(target.editorTextView.undoManager?.canUndo == false && target.editorTextView.selectedRange() == NSRange(location: 2, length: 3),
+                  "실패한 붙이기는 실행 취소 기록과 커서를 건드리지 않는다: \(target.editorTextView.selectedRange())")
             check(!target.hasUnsaved && target.editorTextView.bookmarks == [0] && alerts.count == 1 && files() == ["받을.md", "보낼.md"],
                   "붙이기가 실패하면 받는 노트는 고친 것 없는 상태와 북마크까지 그대로다: \(target.hasUnsaved) \(target.editorTextView.bookmarks) \(files())")
             lock("받을.md", false)
@@ -437,8 +443,12 @@ extension SelfTest {
             for _ in 0..<3 { type("!", c); c.saveNow() }
             check(files().count == 2 && c.hasUnsaved, "저장이 계속 실패해도 밖에서 고친 글의 사본은 하나만 만든다: \(files())")
             lock("잠긴.md", false)
-            Thread.sleep(forTimeInterval: 0.02)
+            // 동기화 프로그램처럼 수정 시각을 그대로 둔 채 내용만 바꾼다.
+            var before = stat()
+            stat(url("잠긴.md").path, &before)
             put("밖에서 또 고침", "잠긴.md")
+            var times = [before.st_atimespec, before.st_mtimespec]
+            utimensat(AT_FDCWD, url("잠긴.md").path, &times, 0)
             c.saveNow()
             let all = files().compactMap(text)
             check(all.count == 3 && all.contains("밖에서 고침") && all.contains("밖에서 또 고침") && text("잠긴.md") == "원래 글 여기서 고침!!!",

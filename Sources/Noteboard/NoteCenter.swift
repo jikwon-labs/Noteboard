@@ -282,10 +282,15 @@ final class NoteCenter {
         do {
             if let open = self.controller(for: target.url) {
                 // 열려 있는 노트는 그 창의 편집기에 붙여야 고치던 내용과 섞이지 않는다.
-                guard open.appendAndSave(text) else {
+                // 파일에 먼저 쓰고, 됐을 때만 편집기에 보인다. 실패하면 받는 노트는 글도 실행 취소 기록도 그대로다.
+                guard open.syncWithFile(), let url = open.note.fileURL else {
                     _ = ask("다른 노트에 붙이지 못했습니다", "그 노트를 저장할 수 없습니다. 글을 잃지 않게 원래 노트를 그대로 둡니다.", [])
                     return
                 }
+                try keepOutsideEdit(of: open.note, at: url)
+                let joined = NoteText.appending(text, to: open.note.text)
+                try libraryFor(url).write(joined, to: url)
+                open.showAppended(joined, modificationDate: libraryFor(url).modificationDate(of: url))
             } else {
                 try libraryFor(target.url).append(text, to: target.url)
             }
@@ -355,10 +360,9 @@ final class NoteCenter {
         let library = libraryFor(url)
         guard let modified = library.modificationDate(of: url), modified != note.knownModificationDate else { return }
         let outside = try library.read(url)
-        guard outside != note.savedText, outside != note.text else { return }
+        guard outside != note.savedText, outside != note.text, outside != note.keptOutsideText else { return }
         try library.create(text: outside, title: url.deletingPathExtension().lastPathComponent + " (밖에서 고친 글)", format: note.format)
-        // 이어지는 저장이 실패해 다시 저장할 때 같은 사본을 또 만들지 않게, 남긴 글을 기억한다.
-        note.markOnDisk(outside, modificationDate: modified)
+        note.keptOutsideText = outside
     }
 
     /// 노트 옆에 붙은 그림 저장. 노트 파일이 아직 없으면(글을 안 쓰고 그리기만 한 경우) 빈 노트 파일을 먼저 만든다.
