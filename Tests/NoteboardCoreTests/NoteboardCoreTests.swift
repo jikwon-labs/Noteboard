@@ -1246,6 +1246,12 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(MarkdownHTML.inline("https://a.b/__init__.py"), "<a href=\"https://a.b/__init__.py\">https://a.b/__init__.py</a>")
         XCTAssertEqual(MarkdownHTML.inline("[글](https://a.b/x*y*z/__c__)"), "<a href=\"https://a.b/x*y*z/__c__\">글</a>")
         XCTAssertEqual(MarkdownHTML.inline("**https://a.b/c**"), "<strong><a href=\"https://a.b/c\">https://a.b/c</a></strong>")
+        for url in ["https://a.b/user_", "https://a.b/x*", "https://a.b/~", "https://a.b/__init__", "https://a.b/c**"] {
+            XCTAssertEqual(MarkdownHTML.inline(url), "<a href=\"\(url)\">\(url)</a>")
+            XCTAssertEqual(MarkdownHTML.inline("snake_case \(url) 뒤 글"), "snake_case <a href=\"\(url)\">\(url)</a> 뒤 글")
+        }
+        XCTAssertEqual(MarkdownHTML.inline("_글 https://a.b/c_"), "<em>글 <a href=\"https://a.b/c\">https://a.b/c</a></em>")
+        XCTAssertEqual(MarkdownHTML.inline("~~https://a.b/c_~~"), "<del><a href=\"https://a.b/c_\">https://a.b/c_</a></del>")
         XCTAssertEqual(MarkdownHTML.inline("[**굵게**](u) `x`"), "<a href=\"u\"><strong>굵게</strong></a> <code>x</code>")
         XCTAssertEqual(MarkdownHTML.inline("[a](x`b`y)"), "<a href=\"x`b`y\">a</a>")
         XCTAssertEqual(MarkdownHTML.inline("[https://a.b](https://a.b)"), "<a href=\"https://a.b\">https://a.b</a>")

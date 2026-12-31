@@ -5,6 +5,11 @@ import NoteboardCore
 /// `NOTEBOARD_SELFTEST=1 Noteboard -storageFolder <빈 시험 폴더>` (scripts/selftest.sh)
 enum SelfTest {
     static func run(app: AppDelegate) {
+        // 시험은 노트를 만들고 지운다. 시험 폴더를 따로 주지 않으면 사용자의 실제 노트 폴더에서 돌게 되므로 시작하지 않는다.
+        guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["storageFolder"] != nil else {
+            print("SELFTEST 를 돌리지 않았다: -storageFolder <시험 폴더> 를 붙여야 한다")
+            exit(2)
+        }
         switch ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"] {
         case "session-save": runSessionSave(app: app)
         case "session-restore": runSessionRestore(app: app)

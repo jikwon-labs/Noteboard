@@ -257,6 +257,8 @@ public enum MarkdownHTML {
         }
         // 링크 주소도 자리 표시로 빼 둔다. 주소에 든 `__` 나 `*` 가 굵게·기울임으로 바뀌면 링크가 깨진다.
         var tags: [String] = []
+        /// 글에 그대로 적은 주소(`tags` 의 몇 번째인지 → 주소).
+        var addresses: [Int: String] = [:]
         func kept(_ html: String) -> String {
             tags.append(html)
             return "\u{2}\(tags.count - 1)\u{2}"
@@ -276,15 +278,23 @@ public enum MarkdownHTML {
             }
         }
         if s.contains("://") { s = replace(autolinkRegex.matches(in: s, range: whole(s)), in: s) { g in
-            // `**주소**` 처럼 주소를 감싼 기호는 주소가 아니다.
+            // 끝의 `*` `_` `~` 는 `**주소**` 처럼 주소를 감싼 기호일 수 있어 밖에 두고, 짝이 없으면 아래에서 주소에 되돌린다.
             let end = g[0].lastIndex { !"*_~".contains($0) }.map(g[0].index(after:)) ?? g[0].endIndex
-            let url = address(String(g[0][..<end]))
-            return kept("<a href=\"\(url)\">\(url)</a>") + g[0][end...]
+            addresses[tags.count] = address(String(g[0][..<end]))
+            return kept("") + g[0][end...]
         } }
         if scan.hasStar || scan.hasUnderscore { s = replace(InlineMarks.bold(in: s), in: s) { g in "<strong>\(g[2])</strong>" } }
         if scan.hasStar { s = replace(InlineMarks.italicStar(in: s), in: s) { g in "<em>\(g[1])</em>" } }
         if scan.hasUnderscore { s = replace(InlineMarks.italicUnderscore(in: s), in: s) { g in "<em>\(g[1])</em>" } }
         if scan.hasTilde { s = replace(InlineMarks.strike(in: s), in: s) { g in "<del>\(g[1])</del>" } }
+        if !addresses.isEmpty {
+            s = replace(addressMarkRegex.matches(in: s, range: whole(s)), in: s) { g in
+                guard let n = Int(g[1]), let start = addresses[n] else { return g[0] }
+                let url = start + g[2]
+                tags[n] = "<a href=\"\(url)\">\(url)</a>"
+                return "\u{2}\(n)\u{2}"
+            }
+        }
         if scan.hasHash { s = replaceTags(in: s) }
         // 자리 표시는 한 번에 되돌린다(조각마다 줄 전체를 다시 훑지 않게).
         if !tags.isEmpty { s = restore(tagMarkRegex, s) { tags.indices.contains($0) ? tags[$0] : nil } }
@@ -374,6 +384,7 @@ public enum MarkdownHTML {
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
     private static let codeMarkRegex = try! NSRegularExpression(pattern: "\u{1}([0-9]+)\u{1}")
+    private static let addressMarkRegex = try! NSRegularExpression(pattern: "\u{2}([0-9]+)\u{2}([*_~]*)")
     private static let tagMarkRegex = try! NSRegularExpression(pattern: "\u{2}([0-9]+)\u{2}")
     private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>\x{2}])\bhttps?://[^\s<\x{2}]+"#)
 }

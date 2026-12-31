@@ -16,3 +16,10 @@ NOTEBOARD_SELFTEST=session-restore "$BIN/Noteboard" -storageFolder "$DIR"
 # 저장 실패, 다른 프로그램과 겹친 수정, 아무렇게나 하는 조작에도 글을 잃거나 죽지 않는지 본다.
 DIR="$(mktemp -d)/notes"
 NOTEBOARD_SELFTEST=stability "$BIN/Noteboard" -storageFolder "$DIR"
+
+# 안정성 시험은 폴더를 비우므로, 무엇이라도 들어 있는 폴더에서는 시작하지 않아야 한다.
+DIR="$(mktemp -d)/notes"
+mkdir -p "$DIR" && echo "지우면 안 되는 글" > "$DIR/남길 노트.md"
+if NOTEBOARD_SELFTEST=stability "$BIN/Noteboard" -storageFolder "$DIR"; then echo "FAIL 비어 있지 않은 폴더에서 안정성 시험이 돌았다"; exit 1; fi
+grep -q "지우면 안 되는 글" "$DIR/남길 노트.md" || { echo "FAIL 안정성 시험이 남의 파일을 지웠다"; exit 1; }
+echo "ok   비어 있지 않은 폴더에서는 안정성 시험을 시작하지 않는다"

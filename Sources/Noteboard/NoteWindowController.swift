@@ -365,10 +365,17 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         storedBookmarks = textView.bookmarks
     }
 
-    /// 비어 있는 이 창에 사이드바에서 고른 노트를 연다.
+    /// 이 창에 다른 노트를 열어도 잃는 것이 없는지. 저장하지 못한 그림이 있으면 새로 열어야 한다.
+    func canBeReused() -> Bool {
+        saveDrawingNow()
+        return note.isPristine && !hasUnsaved
+    }
+
+    /// 비어 있는 이 창에 사이드바에서 고른 노트를 연다(`canBeReused` 일 때만).
     func load(_ doc: NoteDocument) {
         saveWork?.cancel()
-        saveDrawingNow()
+        // 그렸다 되돌린 것처럼 저장할 것 없이 남은 "고침" 표시를 지운다. 남으면 새 노트의 그림을 읽지 않고 빈 그림으로 덮어쓴다.
+        drawingSaver?.discard()
         if isPreviewing { setPreview(false) }
         note = doc
         apply(doc)
@@ -379,6 +386,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             drawingPanel?.canvas.reset()
             drawingModified = nil
             setDrawingPanel(visible: hasDrawing)
+            // 그림판이 이미 열려 있었으면 위에서 읽지 않는다.
+            checkExternalDrawingChange()
         }
     }
 
@@ -645,7 +654,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let modified = library.modificationDate(of: url)
         guard modified != note.knownModificationDate, let text = try? library.read(url) else { return }
         if text == note.text {
-            note.knownModificationDate = modified
+            // 내용은 같아도 파일을 새로 만들어 바꿔 넣었을 수 있어 파일 번호도 다시 적는다.
+            note.markSaved(modificationDate: modified)
             return
         }
         let selection = textView.selectedRange()
@@ -668,11 +678,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 다른 프로그램이 붙은 그림을 바꿨으면(여기서 그린 게 없을 때) 다시 읽는다.
     private func checkExternalDrawingChange() {
-        guard isDrawingVisible, drawingSaver?.isDirty != true, let panel = drawingPanel, let url = attachedDrawingURL else { return }
+        guard isDrawingVisible, let panel = drawingPanel else { return }
+        guard let url = attachedDrawingURL else {
+            // 읽지 못하던 파일을 치웠으면 다시 그릴 수 있다.
+            if panel.canvas.isUnreadable { panel.canvas.reset() }
+            return
+        }
+        guard drawingSaver?.isDirty != true else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
-        guard modified != drawingModified || !(panel.canvas.hasContent || panel.canvas.isUnreadable),
-              let data = try? Data(contentsOf: url) else { return }
-        if panel.canvas.load(png: data) { drawingModified = modified }
+        guard modified != drawingModified || !panel.canvas.hasContent else { return }
+        if panel.canvas.load(contentsOf: url) { drawingModified = modified }
     }
 
     func documentRenamed() {

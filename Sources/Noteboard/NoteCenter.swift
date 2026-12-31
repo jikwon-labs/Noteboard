@@ -190,7 +190,7 @@ final class NoteCenter {
             reload()
             return
         }
-        if !forceNewWindow, let source, source.note.isPristine {
+        if !forceNewWindow, let source, source.canBeReused() {
             source.load(note)
             source.showAndFocus()
             return
@@ -284,6 +284,10 @@ final class NoteCenter {
                 // 열려 있는 노트는 그 창의 편집기에 붙여야 고치던 내용과 섞이지 않는다.
                 open.appendText(text)
                 open.saveNow()
+                if open.note.hasUnsavedText {
+                    _ = ask("다른 노트에 붙인 글을 저장하지 못했습니다", "글을 잃지 않게 원래 노트를 그대로 둡니다.", [])
+                    return
+                }
             } else {
                 try libraryFor(target.url).append(text, to: target.url)
             }
@@ -348,10 +352,12 @@ final class NoteCenter {
     }
 
     /// 여기서 고치는 동안 다른 프로그램도 같은 파일을 고쳤으면, 덮어쓰기 전에 그쪽 글을 옆에 따로 남긴다.
+    /// 그쪽 글을 읽지 못하면 오류를 던져 저장을 멈춘다(읽지 못한 글을 덮어쓰지 않게).
     private func keepOutsideEdit(of note: NoteDocument, at url: URL) throws {
         let library = libraryFor(url)
-        guard let modified = library.modificationDate(of: url), modified != note.knownModificationDate,
-              let outside = try? library.read(url), outside != note.savedText, outside != note.text else { return }
+        guard let modified = library.modificationDate(of: url), modified != note.knownModificationDate else { return }
+        let outside = try library.read(url)
+        guard outside != note.savedText, outside != note.text else { return }
         try library.create(text: outside, title: url.deletingPathExtension().lastPathComponent + " (밖에서 고친 글)", format: note.format)
     }
 
@@ -445,6 +451,9 @@ final class NoteCenter {
         let open = controller(for: url), openDrawing = drawingController(for: url)
         open?.saveNow()
         openDrawing?.saveNow()
+        if open?.hasUnsaved == true || openDrawing?.hasUnsaved == true,
+           ask("마지막에 고친 내용을 저장하지 못했습니다", "지금 휴지통으로 보내면 휴지통에는 그 전에 저장한 내용만 남습니다.",
+               ["보내지 않기", "그래도 보내기"]) != 1 { return }
         do {
             try libraryFor(url).trash(open?.note.fileURL ?? url)
             open?.discardAndClose()

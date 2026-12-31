@@ -236,8 +236,8 @@ final class CanvasView: NSView {
 
     /// 읽었으면 true. 이미 그림이 있을 때 못 읽으면(다른 프로그램이 쓰는 도중) 있던 그림을 그대로 둔다.
     @discardableResult
-    func load(png data: Data) -> Bool {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+    func load(contentsOf url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             isUnreadable = !hasContent
             needsDisplay = true
@@ -252,7 +252,11 @@ final class CanvasView: NSView {
         history.removeAllActions()
         ensureCanvas(covering: CGRect(origin: .zero, size: size).union(CGRect(origin: .zero, size: bounds.size)))
         fitBitmap()
-        guard let ctx = bitmap else { return false }
+        guard let ctx = bitmap else {
+            hasContent = false
+            isUnreadable = true
+            return false
+        }
         ctx.draw(image, in: CGRect(x: 0, y: CGFloat(ctx.height - image.height), width: CGFloat(image.width), height: CGFloat(image.height)))
         hasContent = true
         needsDisplay = true

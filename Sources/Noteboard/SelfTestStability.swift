@@ -11,6 +11,11 @@ extension SelfTest {
         center.activatesApp = false
         let fm = FileManager.default
         let folder = center.library.folder
+        // 이 시험은 폴더를 통째로 비운다. 무엇이라도 들어 있는 폴더면 손대지 않고 끝낸다.
+        guard ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty else {
+            print("SELFTEST(안정성) 을 돌리지 않았다: 빈 폴더가 아니다 \(folder.path)")
+            exit(2)
+        }
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let storedFolder = UserDefaults.standard.persistentDomain(forName: domain)?["storageFolder"]
         func restoreStorageFolder() {
@@ -148,6 +153,61 @@ extension SelfTest {
         }
         reset()
 
+        do {
+            // 권한이 없어 읽지는 못하지만, 폴더에 쓸 수 있으면 덮어쓰기는 되는 파일.
+            put("글", "막힌.md")
+            let red = png(.red)
+            try? red.write(to: url("막힌.png"))
+            try? red.write(to: url("막힌 그림.png"))
+            chmod(url("막힌.png").path, 0)
+            chmod(url("막힌 그림.png").path, 0)
+            let c = open("막힌.md")
+            c.setDrawingPanel(visible: true)
+            c.drawingPanel?.canvas.commitStroke(line)
+            c.saveNow()
+            center.open(center.summaries.first { $0.url.lastPathComponent == "막힌 그림.png" }!, from: nil)
+            let d = center.drawingController(for: url("막힌 그림.png"))
+            d?.canvas.commitStroke(line)
+            d?.saveNow()
+            chmod(url("막힌.png").path, 0o644)
+            chmod(url("막힌 그림.png").path, 0o644)
+            check((try? Data(contentsOf: url("막힌.png"))) == red, "읽을 권한이 없는 그림을 덮어쓰지 않는다")
+            check((try? Data(contentsOf: url("막힌 그림.png"))) == red, "그림 창에서도 읽을 권한이 없는 그림을 덮어쓰지 않는다")
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            check(isRed(c.drawingPanel?.canvas) && isRed(d?.canvas), "읽을 수 있게 되면 그림을 다시 읽는다")
+        }
+        reset()
+        do {
+            put("글", "붙은 그림.md")
+            let red = png(.red)
+            try? red.write(to: url("붙은 그림.png"))
+            let blank = center.newNote()
+            blank.setDrawingPanel(visible: true)
+            blank.drawingPanel?.canvas.commitStroke(line)
+            blank.drawingPanel?.canvas.undoManager?.undo()
+            center.reload()
+            center.open(center.summaries.first { $0.title == "붙은 그림" }!, from: blank)
+            let c = center.controller(for: url("붙은 그림.md"))
+            check(isRed(c?.drawingPanel?.canvas), "그렸다 되돌린 빈 창에 연 노트도 붙은 그림을 읽는다")
+            c?.saveNow()
+            check((try? Data(contentsOf: url("붙은 그림.png"))) == red, "그 뒤 저장해도 붙은 그림이 그대로다")
+        }
+        reset()
+        do {
+            put("글", "다른 글.md")
+            let blank = center.newNote()
+            blank.setDrawingPanel(visible: true)
+            chmod(folder.path, 0o500)
+            blank.drawingPanel?.canvas.commitStroke(line)
+            center.reload()
+            center.open(center.summaries.first { $0.title == "다른 글" }!, from: blank)
+            check(center.controllers.contains { $0 === blank } && blank.note.fileURL == nil && blank.drawingPanel?.canvas.hasContent == true,
+                  "저장하지 못한 그림이 있는 창에는 다른 노트를 덮어 열지 않는다")
+            chmod(folder.path, 0o755)
+        }
+        reset()
+
         // MARK: 이름
         do {
             let family = String(repeating: "👨‍👩‍👧‍👦", count: 60), loose = String(repeating: "각", count: 120).decomposedStringWithCanonicalMapping
@@ -240,6 +300,41 @@ extension SelfTest {
             spin(0.8)
             let saved = files().first { $0.hasSuffix(".png") }.flatMap { try? Data(contentsOf: url($0)) }
             check(saved != nil && saved == wanted, "자동 저장 도중에 창을 닫아도 마지막 그림이 남는다")
+        }
+        reset()
+
+        do {
+            put("원래 글", "못 읽음.md")
+            let c = open("못 읽음.md")
+            type(" 여기서 고침", c)
+            Thread.sleep(forTimeInterval: 0.02)
+            put("밖에서 고침", "못 읽음.md")
+            chmod(url("못 읽음.md").path, 0)
+            c.saveNow()
+            check(c.hasUnsaved, "밖에서 고친 글을 읽지 못하면 저장하지 않고 남겨 둔다")
+            center.trash(url("못 읽음.md"))
+            check(alerts.count == 1 && files() == ["못 읽음.md"] && center.controllers.contains { $0 === c },
+                  "마지막 글을 저장하지 못했으면 휴지통으로 보내기 전에 묻는다: \(alerts)")
+            put("붙일 글", "붙일.md")
+            let source = open("붙일.md")
+            alerts = []
+            center.append(source, to: center.summaries.first { $0.url.lastPathComponent == "못 읽음.md" } ?? center.summaries[0])
+            check(alerts.count == 1 && files().contains("붙일.md") && center.controllers.contains { $0 === source },
+                  "붙인 글을 저장하지 못했으면 원래 노트를 지우지 않는다: \(files())")
+            chmod(url("못 읽음.md").path, 0o644)
+            check(text("못 읽음.md") == "밖에서 고침", "읽지 못한 글을 덮어쓰지 않는다")
+        }
+        reset()
+        do {
+            put("같은 글", "바꿔치기.md")
+            let c = open("바꿔치기.md")
+            Thread.sleep(forTimeInterval: 0.02)
+            try? Data("같은 글".utf8).write(to: url("바꿔치기.md"), options: .atomic)
+            c.checkExternalChange()
+            try? fm.moveItem(at: url("바꿔치기.md"), to: url("바뀐 이름.md"))
+            type("!", c)
+            c.saveNow()
+            check(files() == ["바뀐 이름.md"], "같은 내용으로 새로 쓴 파일도 이름을 바꾸면 따라간다: \(files())")
         }
         reset()
 

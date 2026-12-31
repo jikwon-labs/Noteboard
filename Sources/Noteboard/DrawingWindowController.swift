@@ -73,9 +73,9 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
             self.updateTitle()
             return true
         })
-        if let url = drawing.fileURL, let data = try? Data(contentsOf: url) {
+        if let url = drawing.fileURL {
             window.layoutIfNeeded()
-            canvas.load(png: data)
+            canvas.load(contentsOf: url)
         }
         setFloating(Preferences.shared.newWindowsFloat)
         updateTitle()
@@ -135,8 +135,9 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
     func checkExternalChange() {
         guard let url = drawing.fileURL, !saver.isDirty, FileManager.default.fileExists(atPath: url.path) else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
-        guard modified != drawing.knownModificationDate, let data = try? Data(contentsOf: url) else { return }
-        if canvas.load(png: data) { drawing.knownModificationDate = modified }
+        // 권한만 풀리면 수정 시각은 그대로라, 읽지 못한 그림은 매번 다시 읽어 본다.
+        guard modified != drawing.knownModificationDate || canvas.isUnreadable else { return }
+        if canvas.load(contentsOf: url) { drawing.knownModificationDate = modified }
     }
 
     func documentRenamed() {
