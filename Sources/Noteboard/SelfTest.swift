@@ -5,17 +5,31 @@ import NoteboardCore
 /// `NOTEBOARD_SELFTEST=1 Noteboard -storageFolder <빈 시험 폴더>` (scripts/selftest.sh)
 enum SelfTest {
     static func run(app: AppDelegate) {
-        // 시험은 노트를 만들고 지운다. 시험 폴더를 따로 주지 않으면 사용자의 실제 노트 폴더에서 돌게 되므로 시작하지 않는다.
-        guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["storageFolder"] != nil else {
-            print("SELFTEST 를 돌리지 않았다: -storageFolder <시험 폴더> 를 붙여야 한다")
+        let mode = ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"]
+        if let reason = refusal(mode) {
+            print("SELFTEST 를 돌리지 않았다: \(reason)")
             exit(2)
         }
-        switch ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"] {
+        switch mode {
         case "session-save": runSessionSave(app: app)
         case "session-restore": runSessionRestore(app: app)
         case "stability": runStability(app: app)
         default: runAll(app: app)
         }
+    }
+
+    /// 시험은 노트를 만들고, 덮어쓰고, 지운다. 사용자의 실제 노트 폴더에서 돌 여지가 조금이라도 있으면 그 까닭을 돌려준다.
+    private static func refusal(_ mode: String?) -> String? {
+        // 빈 값이면 앱이 기본 노트 폴더를 쓰므로 없는 것과 같다.
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        guard let path = arguments["storageFolder"] as? String, !path.isEmpty else { return "-storageFolder <시험 폴더> 를 붙여야 한다" }
+        // 앞 단계가 남긴 노트를 읽는 시험.
+        if mode == "session-restore" { return nil }
+        let folder = NoteCenter.shared.library.folder.path
+        var info = stat()
+        if lstat(folder, &info) != 0, errno == ENOENT { return nil }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return "폴더 안을 볼 수 없다 \(folder)" }
+        return names.isEmpty ? nil : "빈 폴더가 아니다 \(folder)"
     }
 
     // MARK: - 껐다 켜기(프로세스 둘로 나눠 돌린다: 하나는 창을 열고 끄고, 다음 하나는 켜서 확인한다)

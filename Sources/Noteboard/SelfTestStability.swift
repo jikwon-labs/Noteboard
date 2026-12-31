@@ -11,11 +11,6 @@ extension SelfTest {
         center.activatesApp = false
         let fm = FileManager.default
         let folder = center.library.folder
-        // 이 시험은 폴더를 통째로 비운다. 무엇이라도 들어 있는 폴더면 손대지 않고 끝낸다.
-        guard ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty else {
-            print("SELFTEST(안정성) 을 돌리지 않았다: 빈 폴더가 아니다 \(folder.path)")
-            exit(2)
-        }
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let storedFolder = UserDefaults.standard.persistentDomain(forName: domain)?["storageFolder"]
         func restoreStorageFolder() {

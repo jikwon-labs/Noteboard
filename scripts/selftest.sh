@@ -17,9 +17,15 @@ NOTEBOARD_SELFTEST=session-restore "$BIN/Noteboard" -storageFolder "$DIR"
 DIR="$(mktemp -d)/notes"
 NOTEBOARD_SELFTEST=stability "$BIN/Noteboard" -storageFolder "$DIR"
 
-# 안정성 시험은 폴더를 비우므로, 무엇이라도 들어 있는 폴더에서는 시작하지 않아야 한다.
+# 시험은 폴더를 비우므로, 무엇이라도 들어 있거나 안을 볼 수 없는 폴더에서는 시작하지 않아야 한다.
 DIR="$(mktemp -d)/notes"
-mkdir -p "$DIR" && echo "지우면 안 되는 글" > "$DIR/남길 노트.md"
-if NOTEBOARD_SELFTEST=stability "$BIN/Noteboard" -storageFolder "$DIR"; then echo "FAIL 비어 있지 않은 폴더에서 안정성 시험이 돌았다"; exit 1; fi
-grep -q "지우면 안 되는 글" "$DIR/남길 노트.md" || { echo "FAIL 안정성 시험이 남의 파일을 지웠다"; exit 1; }
-echo "ok   비어 있지 않은 폴더에서는 안정성 시험을 시작하지 않는다"
+mkdir -p "$DIR" && echo "지우면 안 되는 글" > "$DIR/장보기.txt"
+for mode in 1 session-save stability; do
+  for permission in 755 300; do
+    chmod "$permission" "$DIR"
+    if NOTEBOARD_SELFTEST="$mode" "$BIN/Noteboard" -storageFolder "$DIR"; then echo "FAIL 비어 있지 않은 폴더에서 시험이 돌았다($mode, $permission)"; exit 1; fi
+    chmod 755 "$DIR"
+    if [ "$(ls "$DIR")" != "장보기.txt" ] || [ "$(cat "$DIR/장보기.txt")" != "지우면 안 되는 글" ]; then echo "FAIL 시험이 남의 파일을 건드렸다($mode, $permission)"; exit 1; fi
+  done
+done
+echo "ok   비어 있지 않거나 안을 볼 수 없는 폴더에서는 시험을 시작하지 않는다"
