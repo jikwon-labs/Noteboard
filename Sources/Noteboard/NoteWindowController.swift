@@ -696,7 +696,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func checkExternalDrawingChange() {
         guard isDrawingVisible, let panel = drawingPanel else { return }
         guard let url = attachedDrawingURL else {
-            if let url = note.fileURL, NoteLibrary.isMissing(NoteLibrary.attachedDrawingURL(for: url)) { panel.canvas.unreadableFileRemoved() }
+            if let url = note.fileURL, NoteLibrary.isMissing(NoteLibrary.attachedDrawingURL(for: url)) {
+                panel.canvas.unreadableFileRemoved()
+                // 뺐던 파일을 그대로 되돌려 놓으면 수정 시각이 같으므로, 다시 나타나면 꼭 읽게 한다.
+                drawingModified = nil
+            }
             return
         }
         guard drawingSaver?.isDirty != true else { return }

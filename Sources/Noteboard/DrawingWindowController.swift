@@ -135,7 +135,11 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
     func checkExternalChange() {
         guard let url = drawing.fileURL, !saver.isDirty else { return }
         guard FileManager.default.fileExists(atPath: url.path) else {
-            if NoteLibrary.isMissing(url) { canvas.unreadableFileRemoved() }
+            if NoteLibrary.isMissing(url) {
+                canvas.unreadableFileRemoved()
+                // 뺐던 파일을 그대로 되돌려 놓으면 수정 시각이 같으므로, 다시 나타나면 꼭 읽게 한다.
+                drawing.knownModificationDate = nil
+            }
             return
         }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)

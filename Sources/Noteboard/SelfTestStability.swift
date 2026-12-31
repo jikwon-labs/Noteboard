@@ -174,6 +174,27 @@ extension SelfTest {
         }
         reset()
         do {
+            // 읽지 못하던 그림을 폴더 밖으로 뺐다가, 읽을 수 있게 고쳐 그대로(수정 시각도 같게) 되돌려 놓을 때.
+            let red = png(.red), names = ["옮긴.png", "옮긴 그림.png"]
+            let away = folder.deletingLastPathComponent().appendingPathComponent("밖-\(UUID().uuidString)")
+            try? fm.createDirectory(at: away, withIntermediateDirectories: true)
+            put("글", "옮긴.md")
+            for name in names { try? red.write(to: url(name)); chmod(url(name).path, 0) }
+            let c = open("옮긴.md")
+            c.setDrawingPanel(visible: true)
+            center.open(center.summaries.first { $0.url.lastPathComponent == "옮긴 그림.png" }!, from: nil)
+            let d = center.drawingController(for: url("옮긴 그림.png"))
+            func look() { c.checkExternalChange(); d?.checkExternalChange() }
+            look()
+            for name in names { try? fm.moveItem(at: url(name), to: away.appendingPathComponent(name)) }
+            look()
+            for name in names { chmod(away.appendingPathComponent(name).path, 0o644); try? fm.moveItem(at: away.appendingPathComponent(name), to: url(name)) }
+            look()
+            check(isRed(c.drawingPanel?.canvas) && isRed(d?.canvas), "뺐다가 되돌려 놓은 그림을 다시 읽는다")
+            try? fm.removeItem(at: away)
+        }
+        reset()
+        do {
             // 이미 보고 있던 그림을 밖에서 바꿨는데 읽을 수 없을 때.
             let blue = png(.blue), red = png(.red)
             put("글", "바뀐.md")
