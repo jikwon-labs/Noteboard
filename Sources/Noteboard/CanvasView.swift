@@ -34,7 +34,7 @@ final class CanvasView: NSView {
     var onPenChange: (() -> Void)?
     /// 그린 적이 있거나 파일에서 읽었는지. 아무것도 안 그린 새 그림은 저장하지 않는다.
     private(set) var hasContent = false
-    /// 그림 파일이 있는데 읽지 못했는지(깨진 파일). 그 위에는 그리지도 저장하지도 않는다.
+    /// 지금 있는 그림 파일을 읽지 못했는지(깨졌거나 권한이 없는 파일). 다시 읽을 때까지 그리지도 저장하지도 않는다.
     private(set) var isUnreadable = false
 
     private var bitmap: CGContext?
@@ -234,12 +234,12 @@ final class CanvasView: NSView {
 
     // MARK: - 읽기·저장
 
-    /// 읽었으면 true. 이미 그림이 있을 때 못 읽으면(다른 프로그램이 쓰는 도중) 있던 그림을 그대로 둔다.
+    /// 읽었으면 true. 못 읽으면 보이던 그림은 그대로 두고 고치기만 막는다(다른 프로그램이 쓰는 도중이면 곧 다시 읽는다).
     @discardableResult
     func load(contentsOf url: URL) -> Bool {
         guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            isUnreadable = !hasContent
+            isUnreadable = true
             needsDisplay = true
             return false
         }
@@ -297,13 +297,19 @@ final class CanvasView: NSView {
 
     override var undoManager: UndoManager? { history }
 
-    @objc func undo(_ sender: Any?) { history.undo() }
-    @objc func redo(_ sender: Any?) { history.redo() }
+    @objc func undo(_ sender: Any?) { if canEdit() { history.undo() } }
+    @objc func redo(_ sender: Any?) { if canEdit() { history.redo() } }
+
+    /// 읽지 못한 그림 파일을 덮어쓰게 될 고치기는 막고 소리로 알린다.
+    private func canEdit() -> Bool {
+        if isUnreadable { NSSound.beep() }
+        return !isUnreadable
+    }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(undo(_:)): return history.canUndo
-        case #selector(redo(_:)): return history.canRedo
+        case #selector(undo(_:)): return history.canUndo && !isUnreadable
+        case #selector(redo(_:)): return history.canRedo && !isUnreadable
         default: return true
         }
     }
@@ -369,7 +375,7 @@ final class CanvasView: NSView {
 
     /// 전부 지운다(실행 취소 가능).
     func clear() {
-        guard let ctx = bitmap else { return }
+        guard canEdit(), let ctx = bitmap else { return }
         registerUndo("모두 지우기", changing: bitmapRect, canvasRect: canvasRect)
         ctx.clear(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
         needsDisplay = true
@@ -439,7 +445,7 @@ final class CanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if isUnreadable { NSSound.beep(); return }
+        guard canEdit() else { return }
         points = [convert(event.locationInWindow, from: nil)]
         if hasContent { redrawStroke(from: 0) } else { needsDisplay = true }
     }
@@ -531,7 +537,7 @@ final class CanvasView: NSView {
             ctx.restoreGState()
         }
         guard !points.isEmpty else {
-            if !hasContent { drawPlaceholder() }
+            if !hasContent || isUnreadable { drawPlaceholder() }
             return
         }
         // 그리는 중인 선. 지우개는 배경색으로 미리 보여 준다.
@@ -556,6 +562,12 @@ final class CanvasView: NSView {
         let lines = isUnreadable ? ["그림 파일을 읽지 못했습니다", "원래 파일을 지키려고 그리기를 막았습니다"]
             : ["마우스나 트랙패드로 그려 보세요", "가운데 버튼·두 손가락으로 화면 이동"]
         var y = bounds.height / 2 - 16
+        if hasContent {
+            // 보이던 그림 위에서도 글이 읽히게 뒤를 가린다.
+            let width = lines.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
+            Theme.background.setFill()
+            NSRect(x: (bounds.width - width) / 2 - 12, y: y - 10, width: width + 24, height: 56).fill()
+        }
         for line in lines {
             let text = line as NSString
             let size = text.size(withAttributes: attrs)

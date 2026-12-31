@@ -174,6 +174,42 @@ extension SelfTest {
         }
         reset()
         do {
+            // 이미 보고 있던 그림을 밖에서 바꿨는데 읽을 수 없을 때.
+            let blue = png(.blue), red = png(.red)
+            put("글", "바뀐.md")
+            try? blue.write(to: url("바뀐.png"))
+            try? blue.write(to: url("바뀐 그림.png"))
+            let c = open("바뀐.md")
+            c.setDrawingPanel(visible: true)
+            center.open(center.summaries.first { $0.url.lastPathComponent == "바뀐 그림.png" }!, from: nil)
+            let d = center.drawingController(for: url("바뀐 그림.png"))
+            c.drawingPanel?.canvas.commitStroke(line)
+            d?.canvas.commitStroke(line)
+            c.saveNow()
+            d?.saveNow()
+            Thread.sleep(forTimeInterval: 0.02)
+            for name in ["바뀐.png", "바뀐 그림.png"] { try? red.write(to: url(name)); chmod(url(name).path, 0) }
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            for canvas in [c.drawingPanel?.canvas, d?.canvas] {
+                canvas?.commitStroke(line)
+                canvas?.undo(nil)
+                canvas?.clear()
+            }
+            c.saveNow()
+            d?.saveNow()
+            for name in ["바뀐.png", "바뀐 그림.png"] { chmod(url(name).path, 0o644) }
+            check((try? Data(contentsOf: url("바뀐.png"))) == red, "보고 있던 그림도 밖에서 바뀐 것을 못 읽었으면 덮어쓰지 않는다")
+            check((try? Data(contentsOf: url("바뀐 그림.png"))) == red, "그림 창에서도 바뀐 것을 못 읽었으면 덮어쓰지 않는다")
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            check(isRed(c.drawingPanel?.canvas) && isRed(d?.canvas), "읽을 수 있게 되면 바뀐 그림을 보여 준다")
+            c.drawingPanel?.canvas.commitStroke(line)
+            c.saveNow()
+            check((try? Data(contentsOf: url("바뀐.png"))) != red, "다시 읽은 뒤에는 그리고 저장할 수 있다")
+        }
+        reset()
+        do {
             put("글", "붙은 그림.md")
             let red = png(.red)
             try? red.write(to: url("붙은 그림.png"))
@@ -318,6 +354,28 @@ extension SelfTest {
                   "붙인 글을 저장하지 못했으면 원래 노트를 지우지 않는다: \(files())")
             chmod(url("못 읽음.md").path, 0o644)
             check(text("못 읽음.md") == "밖에서 고침", "읽지 못한 글을 덮어쓰지 않는다")
+            check(c.editorTextView.string == "원래 글 여기서 고침", "저장하지 못한 붙이기는 되돌린다: \(c.editorTextView.string)")
+            center.append(source, to: center.summaries.first { $0.url.lastPathComponent == "못 읽음.md" } ?? center.summaries[0])
+            let joined = text("못 읽음.md") ?? ""
+            check(joined.components(separatedBy: "붙일 글").count == 2 && joined.hasPrefix("원래 글 여기서 고침"), "다시 붙여도 한 번만 붙는다: \(joined)")
+        }
+        reset()
+        do {
+            put("원래 글", "잠긴.md")
+            let c = open("잠긴.md")
+            type(" 여기서 고침", c)
+            Thread.sleep(forTimeInterval: 0.02)
+            put("밖에서 고침", "잠긴.md")
+            lock("잠긴.md", true)
+            for _ in 0..<3 { type("!", c); c.saveNow() }
+            check(files().count == 2 && c.hasUnsaved, "저장이 계속 실패해도 밖에서 고친 글의 사본은 하나만 만든다: \(files())")
+            lock("잠긴.md", false)
+            Thread.sleep(forTimeInterval: 0.02)
+            put("밖에서 또 고침", "잠긴.md")
+            c.saveNow()
+            let all = files().compactMap(text)
+            check(all.count == 3 && all.contains("밖에서 고침") && all.contains("밖에서 또 고침") && text("잠긴.md") == "원래 글 여기서 고침!!!",
+                  "밖에서 또 고치면 그것도 남긴다: \(files())")
         }
         reset()
         do {

@@ -670,9 +670,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 다른 노트에서 보낸 글을 끝에 붙인다(실행 취소 가능).
     func appendText(_ text: String) {
         if textView.hasMarkedText() { textView.unmarkText() }
-        let current = textView.string
-        let full = NSRange(location: 0, length: (current as NSString).length)
-        textView.apply(TextEdit(range: full, replacement: NoteText.appending(text, to: current)), caret: full.length)
+        setText(NoteText.appending(text, to: textView.string))
+    }
+
+    /// 글 전체를 바꾼다(실행 취소 가능).
+    func setText(_ text: String) {
+        let full = NSRange(location: 0, length: (textView.string as NSString).length)
+        textView.apply(TextEdit(range: full, replacement: text), caret: min(full.length, (text as NSString).length))
         note.text = textView.string
     }
 
@@ -686,7 +690,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         guard drawingSaver?.isDirty != true else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
-        guard modified != drawingModified || !panel.canvas.hasContent else { return }
+        guard modified != drawingModified || !panel.canvas.hasContent || panel.canvas.isUnreadable else { return }
         if panel.canvas.load(contentsOf: url) { drawingModified = modified }
     }
 

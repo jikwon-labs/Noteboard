@@ -58,6 +58,13 @@ final class NoteDocument {
         rememberFile()
     }
 
+    /// 파일에 지금 이 글이 있다는 것만 적는다(쓰던 글은 그대로 두고, 아직 저장 안 된 것으로 남는다).
+    func markOnDisk(_ diskText: String, modificationDate: Date?) {
+        savedText = diskText
+        knownModificationDate = modificationDate
+        rememberFile()
+    }
+
     func replaceFromDisk(_ newText: String, modificationDate: Date?) {
         text = newText
         savedText = newText
