@@ -696,8 +696,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func checkExternalDrawingChange() {
         guard isDrawingVisible, let panel = drawingPanel else { return }
         guard let url = attachedDrawingURL else {
-            // 읽지 못하던 파일을 치웠으면 다시 그릴 수 있다.
-            if panel.canvas.isUnreadable { panel.canvas.reset() }
+            panel.canvas.unreadableFileRemoved()
             return
         }
         guard drawingSaver?.isDirty != true else { return }

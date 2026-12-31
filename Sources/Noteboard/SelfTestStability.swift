@@ -194,6 +194,7 @@ extension SelfTest {
             for canvas in [c.drawingPanel?.canvas, d?.canvas] {
                 canvas?.commitStroke(line)
                 canvas?.undo(nil)
+                canvas?.undoManager?.undo()
                 canvas?.clear()
             }
             c.saveNow()
@@ -207,6 +208,18 @@ extension SelfTest {
             c.drawingPanel?.canvas.commitStroke(line)
             c.saveNow()
             check((try? Data(contentsOf: url("바뀐.png"))) != red, "다시 읽은 뒤에는 그리고 저장할 수 있다")
+            for name in ["바뀐.png", "바뀐 그림.png"] { try? Data("깨짐".utf8).write(to: url(name)) }
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            for name in ["바뀐.png", "바뀐 그림.png"] { try? fm.removeItem(at: url(name)) }
+            c.checkExternalChange()
+            d?.checkExternalChange()
+            check(isRed(c.drawingPanel?.canvas) && isRed(d?.canvas), "읽지 못하던 파일이 없어져도 보이던 그림은 남는다")
+            c.drawingPanel?.canvas.commitStroke(line)
+            d?.canvas.commitStroke(line)
+            c.saveNow()
+            d?.saveNow()
+            check(files().contains("바뀐.png") && files().contains("바뀐 그림.png"), "그 뒤에는 다시 그리고 저장할 수 있다: \(files())")
         }
         reset()
         do {

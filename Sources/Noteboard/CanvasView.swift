@@ -240,6 +240,8 @@ final class CanvasView: NSView {
         guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             isUnreadable = true
+            // 옛 그림으로 되돌리는 것도 고치기다. 다시 읽으면 어차피 새 그림과 맞지 않는 기록이다.
+            history.removeAllActions()
             needsDisplay = true
             return false
         }
@@ -297,8 +299,8 @@ final class CanvasView: NSView {
 
     override var undoManager: UndoManager? { history }
 
-    @objc func undo(_ sender: Any?) { if canEdit() { history.undo() } }
-    @objc func redo(_ sender: Any?) { if canEdit() { history.redo() } }
+    @objc func undo(_ sender: Any?) { history.undo() }
+    @objc func redo(_ sender: Any?) { history.redo() }
 
     /// 읽지 못한 그림 파일을 덮어쓰게 될 고치기는 막고 소리로 알린다.
     private func canEdit() -> Bool {
@@ -306,10 +308,17 @@ final class CanvasView: NSView {
         return !isUnreadable
     }
 
+    /// 읽지 못하던 파일이 없어졌다. 지킬 파일이 없으니 보이던 그림에 이어서 그릴 수 있다.
+    func unreadableFileRemoved() {
+        guard isUnreadable else { return }
+        isUnreadable = false
+        needsDisplay = true
+    }
+
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(undo(_:)): return history.canUndo && !isUnreadable
-        case #selector(redo(_:)): return history.canRedo && !isUnreadable
+        case #selector(undo(_:)): return history.canUndo
+        case #selector(redo(_:)): return history.canRedo
         default: return true
         }
     }
