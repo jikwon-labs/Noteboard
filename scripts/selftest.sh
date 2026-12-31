@@ -12,3 +12,7 @@ NOTEBOARD_SELFTEST=1 "$BIN/Noteboard" -storageFolder "$DIR"
 DIR="$(mktemp -d)/notes"
 NOTEBOARD_SELFTEST=session-save "$BIN/Noteboard" -storageFolder "$DIR"
 NOTEBOARD_SELFTEST=session-restore "$BIN/Noteboard" -storageFolder "$DIR"
+
+# 저장 실패, 다른 프로그램과 겹친 수정, 아무렇게나 하는 조작에도 글을 잃거나 죽지 않는지 본다.
+DIR="$(mktemp -d)/notes"
+NOTEBOARD_SELFTEST=stability "$BIN/Noteboard" -storageFolder "$DIR"

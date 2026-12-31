@@ -8,6 +8,7 @@ enum SelfTest {
         switch ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"] {
         case "session-save": runSessionSave(app: app)
         case "session-restore": runSessionRestore(app: app)
+        case "stability": runStability(app: app)
         default: runAll(app: app)
         }
     }
@@ -67,6 +68,8 @@ enum SelfTest {
             print((ok ? "ok   " : "FAIL ") + what)
             if !ok { failed = true }
         }
+        // 뜻밖의 경고 창이 뜨면 누를 사람이 없어 시험이 끝없이 멈춘다. 실패로 적고 넘어간다.
+        NoteCenter.shared.ask = { message, detail, _ in check(false, "뜻밖의 경고: \(message) \(detail)"); return 0 }
         // 꺼져 있는 동안 노트 하나를 지운다.
         for note in center.library.list() where note.body == "지워질 노트" { try? FileManager.default.removeItem(at: note.url) }
         app.openFirstWindows(asLoginItem: false)
@@ -113,6 +116,8 @@ enum SelfTest {
             print((ok ? "ok   " : "FAIL ") + what)
             if !ok { failures.append(what) }
         }
+        // 뜻밖의 경고 창이 뜨면 누를 사람이 없어 시험이 끝없이 멈춘다. 실패로 적고 넘어간다.
+        NoteCenter.shared.ask = { message, detail, _ in check(false, "뜻밖의 경고: \(message) \(detail)"); return 0 }
         let folder = center.library.folder
         func files() -> [String] {
             ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()

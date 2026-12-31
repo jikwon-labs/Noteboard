@@ -156,7 +156,7 @@ final class LibraryTests: XCTestCase {
 
         let other = folder.appendingPathComponent("moved")
         try Data("이미 있음".utf8).write(to: { try! FileManager.default.createDirectory(at: other, withIntermediateDirectories: true); return other.appendingPathComponent("남김.md") }())
-        let mapping = try lib.moveAll(to: other)
+        let mapping = try lib.moveAll(to: other).moved
         XCTAssertEqual(mapping.count, 1)
         XCTAssertEqual(mapping[kept]?.lastPathComponent, "남김 (2).md")
     }
@@ -1174,5 +1174,80 @@ final class HeavyTextTests: XCTestCase {
             }
             XCTAssertEqual(parts, MarkdownHighlighter.tokens(in: text))
         }
+    }
+}
+
+/// 글을 잃거나 망가뜨리지 않는지.
+final class SafetyTests: XCTestCase {
+    private var folder: URL!
+    private var library: NoteLibrary!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("noteboard-safety-\(UUID().uuidString)")
+        library = NoteLibrary(folder: folder)
+        try library.ensureFolder()
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+
+    func testLongTitlesFitInFileName() throws {
+        for title in [String(repeating: "긴", count: 120), String(repeating: "각", count: 120).decomposedStringWithCanonicalMapping,
+                      String(repeating: "👨‍👩‍👧‍👦", count: 60), String(repeating: "a", count: 300)] {
+            let first = try library.create(text: "하나", title: title, format: .markdown)
+            let second = try library.create(text: "둘", title: title, format: .markdown)
+            XCTAssertEqual(try library.read(first), "하나")
+            XCTAssertEqual(try library.read(second), "둘")
+        }
+        XCTAssertEqual(NoteNaming.sanitizedTitle(String(repeating: "가", count: 110)).count, 110)
+    }
+
+    func testReadsOtherEncodingsWithoutLosingText() throws {
+        let text = "안녕 café\n둘째 줄"
+        for encoding in [String.Encoding.utf16, .utf32, .utf8] {
+            try text.data(using: encoding)!.write(to: url("a.txt"))
+            XCTAssertEqual(try library.read(url("a.txt")), text)
+        }
+        try "naïve café – “quote”".data(using: .windowsCP1252)!.write(to: url("b.txt"))
+        XCTAssertFalse(try library.read(url("b.txt")).contains("\u{FFFD}"))
+    }
+
+    func testWriteRecreatesMissingFolder() throws {
+        let note = try library.create(text: "글", title: "노트", format: .markdown)
+        try FileManager.default.removeItem(at: folder)
+        try library.write("다시", to: note)
+        XCTAssertEqual(try library.read(note), "다시")
+    }
+
+    func testNotesSharingOneDrawing() throws {
+        let trashed = try library.create(text: "가", title: "같은", format: .markdown)
+        try Data("나".utf8).write(to: url("같은.txt"))
+        try library.writeAttachedDrawing(Data([1]), for: trashed)
+        let renamed = try library.rename(trashed, title: "바뀐", format: .markdown)
+        XCTAssertEqual(try Data(contentsOf: NoteLibrary.attachedDrawingURL(for: renamed)), Data([1]))
+        XCTAssertNotNil(library.attachedDrawing(for: url("같은.txt")))
+        XCTAssertEqual(NoteLibrary.fileNumber(of: renamed).flatMap(library.note), renamed)
+    }
+
+    func testMoveAllKeepsGoingAfterFailure() throws {
+        for i in 0..<4 { try library.create(text: "\(i)", title: "n\(i)", format: .markdown) }
+        try library.writeAttachedDrawing(Data([1]), for: url("n1.md"))
+        chflags(url("n1.md").path, UInt32(UF_IMMUTABLE))
+        defer { chflags(url("n1.md").path, 0) }
+        let target = folder.appendingPathComponent("새 폴더")
+        let result = try library.moveAll(to: target)
+        XCTAssertEqual(result.failed.map(\.lastPathComponent), ["n1.md"])
+        XCTAssertEqual(result.moved.count, 3)
+        XCTAssertNotNil(library.attachedDrawing(for: url("n1.md")), "못 옮긴 노트의 그림은 그 옆에 남는다")
+    }
+
+    func testMarksInsideURLsStayInURLs() {
+        XCTAssertEqual(MarkdownHTML.inline("https://a.b/__init__.py"), "<a href=\"https://a.b/__init__.py\">https://a.b/__init__.py</a>")
+        XCTAssertEqual(MarkdownHTML.inline("[글](https://a.b/x*y*z/__c__)"), "<a href=\"https://a.b/x*y*z/__c__\">글</a>")
+        XCTAssertEqual(MarkdownHTML.inline("**https://a.b/c**"), "<strong><a href=\"https://a.b/c\">https://a.b/c</a></strong>")
+        XCTAssertEqual(MarkdownHTML.inline("[**굵게**](u) `x`"), "<a href=\"u\"><strong>굵게</strong></a> <code>x</code>")
+        XCTAssertEqual(MarkdownHTML.inline("[a](x`b`y)"), "<a href=\"x`b`y\">a</a>")
+        XCTAssertEqual(MarkdownHTML.inline("[https://a.b](https://a.b)"), "<a href=\"https://a.b\">https://a.b</a>")
     }
 }

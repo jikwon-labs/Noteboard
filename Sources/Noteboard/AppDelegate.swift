@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if ProcessInfo.processInfo.environment["NOTEBOARD_SELFTEST"] != nil {
-            DispatchQueue.main.async { SelfTest.run(app: self) }
+            // 메인 큐가 아니라 런루프에서 돌린다. 메인 큐 안에서 돌면 시험이 기다리는 동안 파일 감시 같은 다른 일이 멈춘다.
+            RunLoop.main.perform { SelfTest.run(app: self) }
             return
         }
         NSApp.mainMenu = MainMenu.build()
@@ -93,7 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// ⌘Q 나 메뉴의 "종료"로 끌 때 한 번 묻는다. 끄면 전역 단축키도 멈추기 때문이다.
+    /// 저장하지 못한 글이 있으면(폴더가 사라졌거나 디스크가 찼을 때) 업데이트나 맥 종료 때도 먼저 묻는다.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let unsaved = NoteCenter.shared.saveAllCountingFailures()
+        if unsaved > 0 {
+            if NoteCenter.shared.ask("노트 \(unsaved)개를 저장하지 못했습니다", "지금 종료하면 저장하지 못한 내용은 사라집니다. 저장 폴더에 쓸 수 있는지 확인해 주세요.",
+                                     ["종료하지 않기", "그래도 종료"]) == 1 { return .terminateNow }
+            skipQuitConfirmation = false
+            return .terminateCancel
+        }
         if skipQuitConfirmation { return .terminateNow }
         NSApp.activate()
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }

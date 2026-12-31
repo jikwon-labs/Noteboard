@@ -158,15 +158,23 @@ public struct NoteLibrary: Sendable {
     public func read(_ url: URL) throws -> String {
         let data = try Data(contentsOf: url)
         if let s = String(data: data, encoding: .utf8) { return s }
+        // 맨 앞의 표시(BOM)로 알 수 있는 UTF-16·UTF-32.
+        if data.starts(with: [0xFF, 0xFE, 0, 0]) || data.starts(with: [0, 0, 0xFE, 0xFF]) {
+            if let s = String(data: data, encoding: .utf32) { return s }
+        } else if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            if let s = String(data: data, encoding: .utf16) { return s }
+        }
         // UTF-8 이 아니면(다른 편집기에서 만든 파일) 한국어 옛 인코딩을 한 번 더 시도한다.
         // 0x0422 = kCFStringEncodingDOSKorean (CP949, EUC-KR 의 확장)
         let cp949 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0422)))
         if let s = String(data: data, encoding: cp949) { return s }
-        return String(decoding: data, as: UTF8.self)
+        // 그래도 안 되면 서유럽 글자로 읽는다. 어떤 바이트도 버리지 않아서, 고쳐 저장해도 원래 글이 물음표로 뭉개지지 않는다.
+        return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
     }
 
     public func modificationDate(of url: URL) -> Date? {
-        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        // URL 은 한 번 물어본 값을 잠시 기억하므로 새 URL 로 묻는다(방금 바뀐 것을 놓치지 않게).
+        try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     private func fileStem(title: String, created: Date) -> String {
@@ -198,6 +206,8 @@ public struct NoteLibrary: Sendable {
 
     /// 내용을 저장한다. 통째로 바꿔 쓰는 방식이라 생성 시각과 Finder 태그(고정 표시), 줄 북마크가 지워지므로 원래 값을 되돌려 놓는다.
     public func write(data: Data, to url: URL) throws {
+        // 앱을 켜 둔 동안 저장 폴더가 지워졌으면 다시 만든다. 안 그러면 쓰던 글을 저장할 곳이 없다.
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
         let tags = tagNames(url)
         let marks = bookmarks(for: url)
@@ -239,25 +249,55 @@ public struct NoteLibrary: Sendable {
         let wanted = "\(stem).\(format.fileExtension)"
         if wanted == url.lastPathComponent { return url }
         let drawing = attachedDrawing(for: url)
+        let isShared = drawing != nil && sharesDrawing(url)
         var names = existingNames()
         names.remove(url.lastPathComponent)
-        if let drawing { names.remove(drawing.lastPathComponent) }
+        if let drawing, !isShared { names.remove(drawing.lastPathComponent) }
         // 대소문자만 바뀌는 경우도 같은 파일로 본다.
         let name = NoteNaming.uniqueFileName(stem: stem, ext: format.fileExtension, existing: names,
                                              alsoFree: Self.companionExtensions(format))
         let target = folder.appendingPathComponent(name)
         try move(url, to: target)
         if let drawing {
-            try? move(drawing, to: Self.attachedDrawingURL(for: target))
+            let newDrawing = Self.attachedDrawingURL(for: target)
+            if isShared { try? fm.copyItem(at: drawing, to: newDrawing) } else { try? move(drawing, to: newDrawing) }
         }
         return target.standardizedFileURL
     }
 
-    /// 휴지통으로 보낸다(복구 가능).
-    public func trash(_ url: URL) throws {
-        let drawing = attachedDrawing(for: url)
-        try fm.trashItem(at: url, resultingItemURL: nil)
-        if let drawing { try? fm.trashItem(at: drawing, resultingItemURL: nil) }
+    /// 이름이 같은 다른 글 노트(`메모.md` 와 `메모.txt`)가 있어서 그림 하나를 같이 쓰는지.
+    private func sharesDrawing(_ url: URL) -> Bool {
+        let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+        return existingNames().contains { name in
+            let other = folder.appendingPathComponent(name)
+            return name.lowercased() != url.lastPathComponent.lowercased() && NoteFormat(fileExtension: other.pathExtension)?.isText == true
+                && other.deletingPathExtension().lastPathComponent.lowercased() == stem
+        }
+    }
+
+    /// 휴지통으로 보낸다(복구 가능). 다른 노트가 같이 쓰는 그림은 남긴다. 휴지통 안의 자리를 돌려준다.
+    @discardableResult
+    public func trash(_ url: URL) throws -> [URL] {
+        let drawing = sharesDrawing(url) ? nil : attachedDrawing(for: url)
+        var results: [URL] = []
+        for item in [url, drawing].compactMap({ $0 }) {
+            var result: NSURL?
+            do { try fm.trashItem(at: item, resultingItemURL: &result) } catch { if item == url { throw error } }
+            if let result { results.append(result as URL) }
+        }
+        return results
+    }
+
+    // MARK: - 밖에서 이름을 바꾼 파일 찾기
+
+    /// 파일 번호(inode). 이름을 바꿔도 그대로다.
+    public static func fileNumber(of url: URL) -> UInt64? { SummaryCache.Stamp(url)?.inode }
+
+    /// 이 번호의 글 노트가 폴더에 다른 이름으로 있으면 그 주소(Finder 에서 이름을 바꾼 경우).
+    public func note(withFileNumber number: UInt64) -> URL? {
+        existingNames().lazy.map { folder.appendingPathComponent($0) }
+            .first { Self.isNoteFile($0) && NoteFormat(fileExtension: $0.pathExtension)?.isText == true && Self.fileNumber(of: $0) == number }?
+            .standardizedFileURL
     }
 
     /// 아무것도 안 쓴 노트를 지운다. 비어 있을 때만 지운다.
@@ -267,14 +307,22 @@ public struct NoteLibrary: Sendable {
         try fm.removeItem(at: url)
     }
 
-    /// 노트 파일을 모두 새 폴더로 옮긴다. 옛 주소 → 새 주소 대응표를 돌려준다.
-    public func moveAll(to newFolder: URL) throws -> [URL: URL] {
+    /// 노트 파일을 모두 새 폴더로 옮긴다. 옛 주소 → 새 주소 대응표와, 옮기지 못하고 남은 파일들을 돌려준다.
+    /// 하나를 못 옮겨도 나머지는 계속 옮긴다. 도중에 멈추면 노트가 두 폴더에 갈리고 어디로 갔는지도 알 수 없다.
+    public func moveAll(to newFolder: URL) throws -> (moved: [URL: URL], failed: [URL]) {
         let target = NoteLibrary(folder: newFolder)
         try target.ensureFolder()
-        if target.folder == folder { return [:] }
+        if target.folder == folder { return ([:], []) }
         var mapping: [URL: URL] = [:]
+        var failed: [URL] = []
         // 옮길 곳에 있는 이름은 한 번만 읽고, 옮길 때마다 더한다(노트마다 폴더를 다시 읽으면 노트 수의 제곱으로 느려진다).
         var taken = Set(target.existingNames().map { $0.lowercased() })
+        func move(_ url: URL, to dest: URL) -> Bool {
+            do { try fm.moveItem(at: url, to: dest) } catch { failed.append(url.standardizedFileURL); return false }
+            taken.insert(dest.lastPathComponent.lowercased())
+            mapping[url.standardizedFileURL] = dest.standardizedFileURL
+            return true
+        }
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
         // 글 노트를 먼저 옮기고(붙은 그림도 같은 이름으로), 남은 그림 노트를 옮긴다.
         let urls = names.sorted().map { folder.appendingPathComponent($0) }.filter(Self.isNoteFile)
@@ -286,25 +334,17 @@ public struct NoteLibrary: Sendable {
             let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, taken: taken,
                                                      alsoFree: Self.companionExtensions(format))
             let dest = target.folder.appendingPathComponent(destName)
-            try fm.moveItem(at: url, to: dest)
-            taken.insert(destName.lowercased())
-            mapping[url.standardizedFileURL] = dest.standardizedFileURL
-            if let drawing {
-                let drawingDest = Self.attachedDrawingURL(for: dest)
-                try fm.moveItem(at: drawing, to: drawingDest)
-                taken.insert(drawingDest.lastPathComponent.lowercased())
-                mapping[drawing.standardizedFileURL] = drawingDest.standardizedFileURL
-            }
+            if move(url, to: dest), let drawing { _ = move(drawing, to: Self.attachedDrawingURL(for: dest)) }
         }
-        for url in urls where NoteFormat(fileExtension: url.pathExtension) == .drawing && fm.fileExists(atPath: url.path) {
+        // 못 옮긴 글 노트의 그림은 그 노트 옆에 남긴다.
+        let left = Set(failed.map { $0.deletingPathExtension().lastPathComponent.lowercased() })
+        for url in urls where NoteFormat(fileExtension: url.pathExtension) == .drawing && fm.fileExists(atPath: url.path)
+            && !left.contains(url.deletingPathExtension().lastPathComponent.lowercased()) {
             let stem = url.deletingPathExtension().lastPathComponent
             let destName = NoteNaming.uniqueFileName(stem: stem, ext: url.pathExtension, taken: taken,
                                                      alsoFree: Self.companionExtensions(.drawing))
-            let dest = target.folder.appendingPathComponent(destName)
-            try fm.moveItem(at: url, to: dest)
-            taken.insert(destName.lowercased())
-            mapping[url.standardizedFileURL] = dest.standardizedFileURL
+            _ = move(url, to: target.folder.appendingPathComponent(destName))
         }
-        return mapping
+        return (mapping, failed)
     }
 }

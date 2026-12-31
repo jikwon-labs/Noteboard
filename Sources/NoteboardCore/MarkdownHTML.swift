@@ -247,32 +247,49 @@ public enum MarkdownHTML {
         let scan = LineScan(raw)
         // 코드 조각은 안쪽을 꾸미지 않도록 자리 표시로 빼 둔다.
         var codes: [String] = []
+        var codeSources: [String] = []
         if scan.hasBacktick {
             s = replace(MarkdownHighlighter.code.matches(in: s, range: whole(s)), in: s) { groups in
                 codes.append(groups[2])
+                codeSources.append(groups[0])
                 return "\u{1}\(codes.count - 1)\u{1}"
             }
         }
+        // 링크 주소도 자리 표시로 빼 둔다. 주소에 든 `__` 나 `*` 가 굵게·기울임으로 바뀌면 링크가 깨진다.
+        var tags: [String] = []
+        func kept(_ html: String) -> String {
+            tags.append(html)
+            return "\u{2}\(tags.count - 1)\u{2}"
+        }
+        func restore(_ mark: NSRegularExpression, _ s: String, _ item: (Int) -> String?) -> String {
+            replace(mark.matches(in: s, range: whole(s)), in: s) { g in Int(g[1]).flatMap(item) ?? g[0] }
+        }
+        /// 주소 안의 `` ` `` 는 코드가 아니라 주소의 글자다.
+        func address(_ url: String) -> String { codes.isEmpty ? url : restore(codeMarkRegex, url) { codeSources.indices.contains($0) ? codeSources[$0] : nil } }
         if scan.hasBracket {
             s = replace(WikiLink.regex.matches(in: s, range: whole(s)), in: s) { g in
                 let title = g[1].trimmingCharacters(in: .whitespaces)
                 return "<a class=\"wiki\" href=\"\(wikiURL(title))\">\(title)</a>"
             }
             s = replace(InlineMarks.links(in: s), in: s) { g in
-                "<a href=\"\(safeURL(g[2]))\">\(g[1])</a>"
+                kept("<a href=\"\(safeURL(address(g[2])))\">") + g[1] + "</a>"
             }
         }
-        if s.contains("://") { s = replace(autolinkRegex.matches(in: s, range: whole(s)), in: s) { g in "<a href=\"\(g[0])\">\(g[0])</a>" } }
+        if s.contains("://") { s = replace(autolinkRegex.matches(in: s, range: whole(s)), in: s) { g in
+            // `**주소**` 처럼 주소를 감싼 기호는 주소가 아니다.
+            let end = g[0].lastIndex { !"*_~".contains($0) }.map(g[0].index(after:)) ?? g[0].endIndex
+            let url = address(String(g[0][..<end]))
+            return kept("<a href=\"\(url)\">\(url)</a>") + g[0][end...]
+        } }
         if scan.hasStar || scan.hasUnderscore { s = replace(InlineMarks.bold(in: s), in: s) { g in "<strong>\(g[2])</strong>" } }
         if scan.hasStar { s = replace(InlineMarks.italicStar(in: s), in: s) { g in "<em>\(g[1])</em>" } }
         if scan.hasUnderscore { s = replace(InlineMarks.italicUnderscore(in: s), in: s) { g in "<em>\(g[1])</em>" } }
         if scan.hasTilde { s = replace(InlineMarks.strike(in: s), in: s) { g in "<del>\(g[1])</del>" } }
         if scan.hasHash { s = replaceTags(in: s) }
-        if codes.isEmpty { return s }
         // 자리 표시는 한 번에 되돌린다(조각마다 줄 전체를 다시 훑지 않게).
-        return replace(codeMarkRegex.matches(in: s, range: whole(s)), in: s) { g in
-            Int(g[1]).flatMap { codes.indices.contains($0) ? "<code>\(codes[$0])</code>" : nil } ?? g[0]
-        }
+        if !tags.isEmpty { s = restore(tagMarkRegex, s) { tags.indices.contains($0) ? tags[$0] : nil } }
+        if !codes.isEmpty { s = restore(codeMarkRegex, s) { codes.indices.contains($0) ? "<code>\(codes[$0])</code>" : nil } }
+        return s
     }
 
     /// 미리보기에서 `[[제목]]` 을 누르면 이 주소로 이동하려 하고, 앱이 가로채서 그 노트를 연다.
@@ -357,5 +374,6 @@ public enum MarkdownHTML {
     private static let orderedRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     private static let tableDelimiterRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
     private static let codeMarkRegex = try! NSRegularExpression(pattern: "\u{1}([0-9]+)\u{1}")
-    private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>])\bhttps?://[^\s<]+"#)
+    private static let tagMarkRegex = try! NSRegularExpression(pattern: "\u{2}([0-9]+)\u{2}")
+    private static let autolinkRegex = try! NSRegularExpression(pattern: #"(?<![\"=>\x{2}])\bhttps?://[^\s<\x{2}]+"#)
 }

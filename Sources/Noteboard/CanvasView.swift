@@ -34,6 +34,8 @@ final class CanvasView: NSView {
     var onPenChange: (() -> Void)?
     /// 그린 적이 있거나 파일에서 읽었는지. 아무것도 안 그린 새 그림은 저장하지 않는다.
     private(set) var hasContent = false
+    /// 그림 파일이 있는데 읽지 못했는지(깨진 파일). 그 위에는 그리지도 저장하지도 않는다.
+    private(set) var isUnreadable = false
 
     private var bitmap: CGContext?
     /// 비트맵이 덮는 영역(그림 좌표, pt).
@@ -232,9 +234,16 @@ final class CanvasView: NSView {
 
     // MARK: - 읽기·저장
 
-    func load(png data: Data) {
+    /// 읽었으면 true. 이미 그림이 있을 때 못 읽으면(다른 프로그램이 쓰는 도중) 있던 그림을 그대로 둔다.
+    @discardableResult
+    func load(png data: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            isUnreadable = !hasContent
+            needsDisplay = true
+            return false
+        }
+        isUnreadable = false
         scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         bitmap = nil
@@ -243,10 +252,11 @@ final class CanvasView: NSView {
         history.removeAllActions()
         ensureCanvas(covering: CGRect(origin: .zero, size: size).union(CGRect(origin: .zero, size: bounds.size)))
         fitBitmap()
-        guard let ctx = bitmap else { return }
+        guard let ctx = bitmap else { return false }
         ctx.draw(image, in: CGRect(x: 0, y: CGFloat(ctx.height - image.height), width: CGFloat(image.width), height: CGFloat(image.height)))
         hasContent = true
         needsDisplay = true
+        return true
     }
 
     /// 어두운 배경을 깐 PNG. 화면 배율에 맞춰 PNG 에 해상도(DPI)도 적어 둔다.
@@ -301,6 +311,7 @@ final class CanvasView: NSView {
         canvasRect = .zero
         offset = .zero
         hasContent = false
+        isUnreadable = false
         points = []
         history.removeAllActions()
         if bounds.width > 0 { ensureCanvas(covering: bounds.size) }
@@ -365,7 +376,7 @@ final class CanvasView: NSView {
 
     /// 점들(보기 좌표)을 이어 선 하나를 비트맵에 그린다. 마우스로 그릴 때와 시험에서 같이 쓴다.
     func commitStroke(_ viewPoints: [NSPoint]) {
-        guard !viewPoints.isEmpty else { return }
+        guard !viewPoints.isEmpty, !isUnreadable else { return }
         let pts = viewPoints.map { NSPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
         let width = strokeWidth
         let touched = Self.bounds(of: pts).insetBy(dx: -width, dy: -width)
@@ -424,11 +435,13 @@ final class CanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if isUnreadable { NSSound.beep(); return }
         points = [convert(event.locationInWindow, from: nil)]
         if hasContent { redrawStroke(from: 0) } else { needsDisplay = true }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !points.isEmpty else { return }
         let p = convert(event.locationInWindow, from: nil)
         if let last = points.last, hypot(p.x - last.x, p.y - last.y) < 0.8 { return }
         points.append(p)
@@ -536,7 +549,8 @@ final class CanvasView: NSView {
 
     private func drawPlaceholder() {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.syntax]
-        let lines = ["마우스나 트랙패드로 그려 보세요", "가운데 버튼·두 손가락으로 화면 이동"]
+        let lines = isUnreadable ? ["그림 파일을 읽지 못했습니다", "원래 파일을 지키려고 그리기를 막았습니다"]
+            : ["마우스나 트랙패드로 그려 보세요", "가운데 버튼·두 손가락으로 화면 이동"]
         var y = bounds.height / 2 - 16
         for line in lines {
             let text = line as NSString

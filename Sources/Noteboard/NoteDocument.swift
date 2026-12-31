@@ -3,7 +3,9 @@ import NoteboardCore
 
 /// 창 하나가 들고 있는 노트. 파일은 내용이 처음 생길 때 만든다(빈 창은 파일이 없다).
 final class NoteDocument {
-    var fileURL: URL?
+    var fileURL: URL? { didSet { rememberFile() } }
+    /// 마지막으로 본 파일의 번호(inode). Finder 에서 이름을 바꿔도 그대로라 따라갈 수 있다.
+    private(set) var fileNumber: UInt64?
     /// 사용자가 붙인 제목. 없으면 빈 문자열.
     var title: String
     var format: NoteFormat
@@ -30,7 +32,13 @@ final class NoteDocument {
         self.savedText = text
         self.created = created
         self.knownModificationDate = modified
+        rememberFile()
     }
+
+    private func rememberFile() { fileNumber = fileURL.flatMap(NoteLibrary.fileNumber) }
+
+    /// 저장하지 않으면 사라질 글이 있는지. 빈 새 노트는 저장할 것이 없다.
+    var hasUnsavedText: Bool { isDirty && (fileURL != nil || !isBlank) }
 
     var isBlank: Bool { NoteText.isBlank(text) }
     var isDirty: Bool { text != savedText }
@@ -46,11 +54,14 @@ final class NoteDocument {
     func markSaved(modificationDate: Date?) {
         savedText = text
         knownModificationDate = modificationDate
+        // 통째로 바꿔 쓰는 저장이라 번호가 바뀐다.
+        rememberFile()
     }
 
     func replaceFromDisk(_ newText: String, modificationDate: Date?) {
         text = newText
         savedText = newText
         knownModificationDate = modificationDate
+        rememberFile()
     }
 }

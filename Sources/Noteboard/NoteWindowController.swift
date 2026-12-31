@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import NoteboardCore
 
 /// Esc 로 닫히는 노트 창. 사이드바가 열려 있으면 Esc 는 사이드바만 닫는다.
@@ -336,6 +337,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 글 전체를 바꾼다. 글이 바뀌면 꾸밈은 `styler` 가 바로 입힌다.
     private func replaceText(with text: String) {
         textView.string = text
+        // 옛 글의 실행 취소 기록은 새 글과 자리가 맞지 않는다. 남겨 두면 되돌릴 때 글이 엉킨다.
+        textView.breakUndoCoalescing()
+        textView.undoManager?.removeAllActions()
         // 원래도 비어 있었으면 바뀐 글자가 없어 꾸미는 쪽이 불리지 않는다(포맷만 바뀐 경우).
         if text.isEmpty, let storage = textView.textStorage { styler.restyle(storage) }
         ruler.linesChanged()
@@ -446,6 +450,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.discarded else { return }
             NoteCenter.shared.save(self.note)
+            self.window?.isDocumentEdited = self.note.hasUnsavedText
             self.updateTitle()
             if self.isSidebarVisible { self.sidebar.highlightCurrent() }
         }
@@ -462,7 +467,31 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         NoteCenter.shared.save(note)
         persistBookmarks()
         saveDrawingNow()
+        // 저장하지 못했으면 닫기 단추에 점이 보인다(macOS 의 "저장 안 됨" 표시).
+        window?.isDocumentEdited = hasUnsaved
     }
+
+    /// 저장하지 않으면 사라질 글이나 그림이 있는지.
+    var hasUnsaved: Bool { !discarded && (note.hasUnsavedText || drawingSaver?.hasUnsaved == true) }
+
+    /// 마지막 내용을 저장한다. 저장하지 못했으면 알리고, 그래도 닫겠다고 할 때만 true.
+    private func canClose() -> Bool {
+        saveNow()
+        guard hasUnsaved else { return true }
+        guard NoteCenter.shared.confirmLosing(note.displayTitle) else { return false }
+        discarded = true
+        return true
+    }
+
+    /// 탭 닫기처럼 코드로 닫을 때. 저장하지 못한 글이 있어 닫지 않았으면 false.
+    @discardableResult
+    func closeUnlessUnsaved() -> Bool {
+        guard canClose() else { return false }
+        window?.close()
+        return true
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { canClose() }
 
     // MARK: - 그림판 패널
 
@@ -494,10 +523,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         window.layoutIfNeeded()
         if visible {
             panel.canvas.ensureCanvas(covering: panel.canvas.bounds.size)
-            if !panel.canvas.hasContent, let url = attachedDrawingURL, let data = try? Data(contentsOf: url) {
-                panel.canvas.load(png: data)
-                drawingModified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
-            }
+            checkExternalDrawingChange()
         } else if window.firstResponder === panel.canvas {
             window.makeFirstResponder(isPreviewing ? preview : textView)
         }
@@ -611,6 +637,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 다른 편집기에서 파일을 고쳤으면(그리고 여기서 고친 게 없으면) 다시 읽는다.
     func checkExternalChange() {
+        if NoteCenter.shared.followRename(note) { documentRenamed() }
         checkExternalDrawingChange()
         guard let url = note.fileURL, !note.isDirty, !textView.hasMarkedText(),
               FileManager.default.fileExists(atPath: url.path) else { return }
@@ -643,9 +670,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func checkExternalDrawingChange() {
         guard isDrawingVisible, drawingSaver?.isDirty != true, let panel = drawingPanel, let url = attachedDrawingURL else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
-        guard modified != drawingModified, let data = try? Data(contentsOf: url) else { return }
-        drawingModified = modified
-        panel.canvas.load(png: data)
+        guard modified != drawingModified || !(panel.canvas.hasContent || panel.canvas.isUnreadable),
+              let data = try? Data(contentsOf: url) else { return }
+        if panel.canvas.load(png: data) { drawingModified = modified }
     }
 
     func documentRenamed() {
@@ -739,7 +766,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func tabStrip(_ strip: TabStripView, close index: Int) {
-        tab(at: index)?.window?.close()
+        tab(at: index)?.closeUnlessUnsaved()
     }
 
     func tabStripNewTab(_ strip: TabStripView) {
@@ -843,19 +870,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc private func closeTab(_ sender: NSMenuItem) {
-        (sender.representedObject as? NoteWindowController)?.window?.close()
+        (sender.representedObject as? NoteWindowController)?.closeUnlessUnsaved()
     }
 
     @objc private func closeOtherTabs(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? NoteWindowController, let set = tabSet else { return }
         set.select(c)
-        for other in set.controllers where other !== c { other.window?.close() }
+        for other in set.controllers where other !== c { if !other.closeUnlessUnsaved() { break } }
     }
 
     @objc private func closeTabsToRight(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? NoteWindowController, let set = tabSet,
               let index = set.controllers.firstIndex(where: { $0 === c }) else { return }
-        for other in set.controllers[(index + 1)...] { other.window?.close() }
+        for other in set.controllers[(index + 1)...] { if !other.closeUnlessUnsaved() { break } }
     }
 
     @objc private func editGroupItem(_ sender: NSMenuItem) { editGroup(sender.tag) }
@@ -864,7 +891,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc private func closeGroupItem(_ sender: NSMenuItem) {
         guard let set = tabSet else { return }
-        for c in set.controllers(in: sender.tag) { c.window?.close() }
+        for c in set.controllers(in: sender.tag) { if !c.closeUnlessUnsaved() { break } }
     }
 
     /// 묶음 이름표 아래에 이름·색 팝오버를 띄운다.
@@ -1107,7 +1134,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         NoteCenter.shared.windowWillClose(self)
     }
 
-    // 스냅숏 도구용
+    // 스냅숏 도구·자체 시험용
+    var previewWebView: WKWebView? { preview?.webView }
     var editorTextView: EditorTextView { textView }
     var sidebarView: SidebarView { sidebar }
     var editorAreaView: NSView { editorContainer }

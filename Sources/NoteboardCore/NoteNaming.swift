@@ -5,6 +5,8 @@ import Foundation
 public enum NoteNaming {
     public static let untitledPrefix = "Untitled-"
     public static let maxTitleLength = 120
+    /// 파일 이름은 255 까지인데, macOS 는 한글을 자모로 풀어서 센다("긴" 이 3). 확장자와 겹칠 때 붙는 번호 자리를 남긴다.
+    private static let maxNameUnits = 240
 
     private static func stampFormatter(_ timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
@@ -41,6 +43,8 @@ public enum NoteNaming {
         if s.count > maxTitleLength {
             s = String(s.prefix(maxTitleLength)).trimmingCharacters(in: .whitespaces)
         }
+        while s.decomposedStringWithCanonicalMapping.utf16.count > maxNameUnits { s.removeLast() }
+        s = s.trimmingCharacters(in: .whitespaces)
         return s
     }
 

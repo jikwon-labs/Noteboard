@@ -270,7 +270,7 @@ final class NoteCenter {
         guard !NoteText.isBlank(text) else { NSSound.beep(); return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
-        controller.window?.close()
+        controller.closeUnlessUnsaved()
     }
 
     /// ⇧⌘↩: 이 노트의 글을 다른 노트 끝에 붙이고, 이 노트는 휴지통으로 보낸다.
@@ -307,14 +307,16 @@ final class NoteCenter {
 
     func save(_ note: NoteDocument) {
         do {
-            if let url = note.fileURL {
+            if note.fileURL != nil {
                 guard note.isDirty else { return }
+                followRename(note)
+                guard let url = note.fileURL else { return }
+                try keepOutsideEdit(of: note, at: url)
                 try libraryFor(url).write(note.text, to: url)
             } else {
                 // 아무것도 안 쓴 창은 파일을 만들지 않는다.
                 if note.isBlank { return }
-                note.fileURL = try library.create(text: note.text, title: note.title,
-                                                      format: note.format, created: note.created)
+                try createFile(for: note)
             }
             note.markSaved(modificationDate: note.fileURL.flatMap { library.modificationDate(of: $0) })
         } catch {
@@ -324,6 +326,35 @@ final class NoteCenter {
         scheduleReload()
     }
 
+    private func createFile(for note: NoteDocument) throws {
+        let url = try library.create(text: note.text, title: note.title, format: note.format, created: note.created)
+        setFile(url, of: note)
+    }
+
+    /// 파일 이름이 곧 제목이므로 둘을 같이 바꾼다(이름이 겹쳐 `(2)` 가 붙으면 제목에도 보인다).
+    private func setFile(_ url: URL, of note: NoteDocument) {
+        note.fileURL = url
+        note.title = NoteNaming.title(fromStem: url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// 열린 노트의 파일 이름을 Finder 에서 바꿨으면 그 파일을 따라간다. 안 그러면 저장할 때 옛 이름의 파일이 또 생긴다.
+    @discardableResult
+    func followRename(_ note: NoteDocument) -> Bool {
+        guard let url = note.fileURL, let number = note.fileNumber, !FileManager.default.fileExists(atPath: url.path),
+              let moved = libraryFor(url).note(withFileNumber: number), moved.pathExtension == url.pathExtension,
+              controller(for: moved) == nil else { return false }
+        setFile(moved, of: note)
+        return true
+    }
+
+    /// 여기서 고치는 동안 다른 프로그램도 같은 파일을 고쳤으면, 덮어쓰기 전에 그쪽 글을 옆에 따로 남긴다.
+    private func keepOutsideEdit(of note: NoteDocument, at url: URL) throws {
+        let library = libraryFor(url)
+        guard let modified = library.modificationDate(of: url), modified != note.knownModificationDate,
+              let outside = try? library.read(url), outside != note.savedText, outside != note.text else { return }
+        try library.create(text: outside, title: url.deletingPathExtension().lastPathComponent + " (밖에서 고친 글)", format: note.format)
+    }
+
     /// 노트 옆에 붙은 그림 저장. 노트 파일이 아직 없으면(글을 안 쓰고 그리기만 한 경우) 빈 노트 파일을 먼저 만든다.
     /// 저장한 그림 파일의 수정 시각을 돌려준다.
     @discardableResult
@@ -331,7 +362,7 @@ final class NoteCenter {
         let note = controller.note
         do {
             if note.fileURL == nil {
-                note.fileURL = try library.create(text: note.text, title: note.title, format: note.format, created: note.created)
+                try createFile(for: note)
                 note.markSaved(modificationDate: note.fileURL.flatMap { library.modificationDate(of: $0) })
             }
             guard let url = note.fileURL else { return nil }
@@ -396,21 +427,28 @@ final class NoteCenter {
     /// 포맷(MD ↔ TXT)을 바꾸면 확장자도 바꾼다.
     func setFormat(_ format: NoteFormat, for controller: NoteWindowController) {
         let note = controller.note
+        let old = note.format
         note.format = format
         guard let url = note.fileURL else { return }
         do {
-            note.fileURL = try libraryFor(url).rename(url, title: note.title, format: format)
+            setFile(try libraryFor(url).rename(url, title: note.title, format: format), of: note)
+            controller.documentRenamed()
         } catch {
+            note.format = old
             presentError("포맷을 바꾸지 못했습니다", error)
         }
         reload()
     }
 
     func trash(_ url: URL) {
-        if let open = controller(for: url) { open.discardAndClose() }
-        if let open = drawingController(for: url) { open.discardAndClose() }
+        // 마지막에 쓴 글까지 저장해서 보내고, 창은 파일을 옮긴 뒤에 닫는다(못 옮기면 창에 글이 남아 있어야 한다).
+        let open = controller(for: url), openDrawing = drawingController(for: url)
+        open?.saveNow()
+        openDrawing?.saveNow()
         do {
-            try libraryFor(url).trash(url)
+            try libraryFor(url).trash(open?.note.fileURL ?? url)
+            open?.discardAndClose()
+            openDrawing?.discardAndClose()
         } catch {
             presentError("휴지통으로 옮기지 못했습니다", error)
         }
@@ -439,6 +477,20 @@ final class NoteCenter {
         if let url = controller.note.fileURL, controller.note.isBlank {
             try? libraryFor(url).deleteIfBlank(url)
         }
+    }
+
+    /// 모두 저장해 보고, 그래도 저장하지 못한 노트와 그림의 수를 센다.
+    func saveAllCountingFailures() -> Int {
+        for c in controllers { c.saveNow() }
+        for d in drawingControllers { d.saveNow() }
+        return controllers.filter(\.hasUnsaved).count + drawingControllers.filter(\.hasUnsaved).count
+    }
+
+    /// 저장하지 못한 채 닫으려 할 때 묻는다. 그래도 닫겠다면 true.
+    func confirmLosing(_ title: String) -> Bool {
+        ask("\"\(title)\" 을(를) 저장하지 못했습니다",
+            "저장 폴더(\(library.folder.path))에 쓸 수 있는지 확인해 주세요. 지금 닫으면 저장하지 못한 내용은 사라집니다.",
+            ["닫지 않기", "저장하지 않고 닫기"]) == 1
     }
 
     /// 앱을 끌 때.
@@ -540,11 +592,13 @@ final class NoteCenter {
     func changeFolder(to folder: URL, moveExisting: Bool) {
         for c in controllers { c.saveNow() }
         for d in drawingControllers { d.saveNow() }
+        var notMoved = 0
         do {
             let target = NoteLibrary(folder: folder)
             try target.ensureFolder()
             if moveExisting {
-                let mapping = try library.moveAll(to: folder)
+                let (mapping, failed) = try library.moveAll(to: folder)
+                notMoved = failed.count
                 for c in controllers {
                     if let url = c.note.fileURL?.standardizedFileURL, let moved = mapping[url] {
                         c.note.fileURL = moved
@@ -563,14 +617,23 @@ final class NoteCenter {
             presentError("저장 폴더를 바꾸지 못했습니다", error)
         }
         reload()
+        if notMoved > 0 {
+            _ = ask("파일 \(notMoved)개를 옮기지 못했습니다", "옮기지 못한 파일은 원래 폴더에 그대로 있습니다. 저장 폴더는 새 폴더로 바뀌었습니다.", [])
+        }
     }
 
     private func presentError(_ message: String, _ error: Error) {
+        _ = ask(message, error.localizedDescription, [])
+    }
+
+    /// 경고 창을 띄우고 몇 번째 단추를 눌렀는지 돌려준다(단추를 안 주면 "확인" 하나). 자체 시험에서는 창 없이 바로 답하게 바꾼다.
+    var ask: (_ message: String, _ detail: String, _ buttons: [String]) -> Int = { message, detail, buttons in
         let alert = NSAlert()
         alert.messageText = message
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = detail
         alert.alertStyle = .warning
+        for title in buttons { alert.addButton(withTitle: title) }
         NSApp.activate()
-        alert.runModal()
+        return alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }
 }

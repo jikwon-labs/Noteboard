@@ -9,13 +9,16 @@ final class DrawingAutosaver {
     /// PNG 를 파일에 쓰고 성공했는지 돌려준다.
     private let store: (Data) -> Bool
     private(set) var isDirty = false
+    /// 저장하지 않으면 사라질 그림이 있는지.
+    var hasUnsaved: Bool { isDirty && canSave() }
     /// 고칠 때마다 는다. 바꾸는 동안 또 그렸는지 본다.
     private var edits = 0
     private var work: DispatchWorkItem?
 
     init(canvas: CanvasView, canSave: @escaping () -> Bool, store: @escaping (Data) -> Bool) {
         self.canvas = canvas
-        self.canSave = canSave
+        // 읽지 못한 그림 파일은 그대로 둔다. 빈 그림판으로 덮어쓰면 원래 그림을 잃는다.
+        self.canSave = { [weak canvas] in canvas?.isUnreadable == false && canSave() }
         self.store = store
         canvas.onChange = { [weak self] in self?.changed() }
     }

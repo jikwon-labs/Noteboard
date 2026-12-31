@@ -4,7 +4,7 @@ import NoteboardCore
 
 /// MD 미리보기. 스크립트는 끄고, 링크는 기본 브라우저로 연다.
 final class PreviewView: NSView, WKNavigationDelegate {
-    private let webView: WKWebView
+    let webView: WKWebView
     /// `[[노트 제목]]` 링크를 눌렀을 때.
     var onOpenWikiLink: ((String) -> Void)?
 
@@ -30,8 +30,17 @@ final class PreviewView: NSView, WKNavigationDelegate {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// 지금 보여 주는 페이지.
+    private var page = ""
+
     func show(markdown: String, fontSize: CGFloat) {
-        webView.loadHTMLString(Self.page(body: MarkdownHTML.render(markdown), fontSize: fontSize), baseURL: nil)
+        page = Self.page(body: MarkdownHTML.render(markdown), fontSize: fontSize)
+        webView.loadHTMLString(page, baseURL: nil)
+    }
+
+    /// 그리는 프로세스가 죽으면(메모리 부족 등) 빈 화면이 되므로 다시 보여 준다.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.loadHTMLString(page, baseURL: nil)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

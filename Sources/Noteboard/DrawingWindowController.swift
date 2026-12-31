@@ -115,15 +115,28 @@ final class DrawingWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - 저장
 
-    func saveNow() { saver.saveNow() }
+    func saveNow() {
+        saver.saveNow()
+        window?.isDocumentEdited = hasUnsaved
+    }
+
+    /// 저장하지 않으면 사라질 그림이 있는지.
+    var hasUnsaved: Bool { saver.hasUnsaved }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        saveNow()
+        guard hasUnsaved else { return true }
+        guard NoteCenter.shared.confirmLosing(drawing.displayTitle) else { return false }
+        discarded = true
+        return true
+    }
 
     /// 다른 프로그램이 PNG 를 바꿨으면(여기서 고친 게 없을 때) 다시 읽는다.
     func checkExternalChange() {
         guard let url = drawing.fileURL, !saver.isDirty, FileManager.default.fileExists(atPath: url.path) else { return }
         let modified = NoteLibrary(folder: url.deletingLastPathComponent()).modificationDate(of: url)
         guard modified != drawing.knownModificationDate, let data = try? Data(contentsOf: url) else { return }
-        drawing.knownModificationDate = modified
-        canvas.load(png: data)
+        if canvas.load(png: data) { drawing.knownModificationDate = modified }
     }
 
     func documentRenamed() {
