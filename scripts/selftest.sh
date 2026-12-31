@@ -23,7 +23,10 @@ mkdir -p "$DIR" && echo "지우면 안 되는 글" > "$DIR/장보기.txt"
 for mode in 1 session-save stability; do
   for permission in 755 300; do
     chmod "$permission" "$DIR"
-    if NOTEBOARD_SELFTEST="$mode" "$BIN/Noteboard" -storageFolder "$DIR"; then echo "FAIL 비어 있지 않은 폴더에서 시험이 돌았다($mode, $permission)"; exit 1; fi
+    code=0
+    NOTEBOARD_SELFTEST="$mode" "$BIN/Noteboard" -storageFolder "$DIR" || code=$?
+    # 2 는 "시작하지 않았다" 는 뜻이다. 다른 값은 시험이 돌다가 실패하거나 죽은 것이다.
+    if [ "$code" != 2 ]; then echo "FAIL 비어 있지 않은 폴더에서 시험이 돌았다($mode, $permission, 종료 코드 $code)"; exit 1; fi
     chmod 755 "$DIR"
     if [ "$(ls "$DIR")" != "장보기.txt" ] || [ "$(cat "$DIR/장보기.txt")" != "지우면 안 되는 글" ]; then echo "FAIL 시험이 남의 파일을 건드렸다($mode, $permission)"; exit 1; fi
   done

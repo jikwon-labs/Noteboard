@@ -25,9 +25,8 @@ enum SelfTest {
         guard let path = arguments["storageFolder"] as? String, !path.isEmpty else { return "-storageFolder <시험 폴더> 를 붙여야 한다" }
         // 앞 단계가 남긴 노트를 읽는 시험.
         if mode == "session-restore" { return nil }
+        // 폴더가 없었으면 `NoteCenter` 가 만들었다. 그래도 안을 볼 수 없으면 시험할 수 없는 폴더다.
         let folder = NoteCenter.shared.library.folder.path
-        var info = stat()
-        if lstat(folder, &info) != 0, errno == ENOENT { return nil }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return "폴더 안을 볼 수 없다 \(folder)" }
         return names.isEmpty ? nil : "빈 폴더가 아니다 \(folder)"
     }
